@@ -191,17 +191,18 @@ el("login-form")?.addEventListener("submit", async (e) => {
   const username = el("login-username").value.trim();
   const password = el("login-password").value;
 
-  try {
-    const token = res?.access_token ?? res?.token ?? res?.data?.access_token;
-    if (!token) throw new Error("No access token returned by server.");
-    state.token = token;
-    localStorage.setItem(STORAGE_TOKEN_KEY, token);
-    const me = res.user || (await getCurrentUser(token));
-    await enterPortal(me);
-    showToast(`Welcome back, ${me.full_name}`);
-  } catch (err) {
-    el("login-error").textContent = err.message;
-  }
+ try {
+      const res = await loginUser(username, password);
+      const token = res?.access_token ?? res?.token ?? res?.data?.access_token;
+      if (!token) throw new Error("No access token returned by server.");
+      state.token = token;
+      localStorage.setItem(STORAGE_TOKEN_KEY, token);
+      const me = res.user || (await getCurrentUser(token));
+      await enterPortal(me);
+      showToast(`Welcome back, ${me.full_name}`);
+    } catch (err) {
+      el("login-error").textContent = err.message;
+    }
 });
 
 el("parent-lookup-form")?.addEventListener("submit", async (e) => {

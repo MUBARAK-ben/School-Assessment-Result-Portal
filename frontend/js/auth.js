@@ -1,42 +1,44 @@
-function showBanner(msg, isError = false) {
-  const banner = document.getElementById("banner");
-  banner.textContent = msg;
-  banner.className = `banner ${isError ? "err" : "ok"}`;
-}
+import { fetchMeApi, getToken, loginApi, setToken } from "./api.js";
 
-function hideBanner() {
-  document.getElementById("banner").className = "banner hidden";
-}
+const USER_KEY = "portal_current_user";
 
-async function checkApiStatus() {
-  const badge = document.getElementById("apiBadge");
+export function getStoredUser() {
   try {
-    await apiRequest("/health");
-    badge.textContent = "API Online";
+    const raw = localStorage.getItem(USER_KEY);
+    return raw ? JSON.parse(raw) : null;
   } catch {
-    badge.textContent = "API Offline";
+    return null;
   }
 }
 
-document.getElementById("loginForm").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  hideBanner();
-  const username = document.getElementById("loginUsername").value.trim();
-  const password = document.getElementById("loginPassword").value;
-
-  try {
-    const res = await apiRequest("/auth/login", {
-      method: "POST",
-      body: JSON.stringify({ username, password }),
-    });
-    setSession(res.access_token, res.user);
-    await routeByRole(res.user);
-  } catch (err) {
-    showBanner(err.message, true);
+export function setStoredUser(user) {
+  if (user) {
+    localStorage.setItem(USER_KEY, JSON.stringify(user));
+  } else {
+    localStorage.removeItem(USER_KEY);
   }
-});
+}
 
-document.getElementById("logoutBtn").addEventListener("click", () => {
-  clearSession();
-  location.reload();
-});
+export async function loginWithCredentials(username, password) {
+  const data = await loginApi(username, password);
+  setToken(data.access_token);
+  setStoredUser(data.user);
+  return data.user;
+}
+
+export async function restoreSession() {
+  if (!getToken()) return null;
+  try {
+    const me = await fetchMeApi();
+    setStoredUser(me);
+    return me;
+  } catch {
+    logoutUser();
+    return null;
+  }
+}
+
+export function logoutUser() {
+  setToken(null);
+  setStoredUser(null);
+}

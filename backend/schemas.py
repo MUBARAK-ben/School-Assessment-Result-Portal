@@ -1,3 +1,4 @@
+from datetime import date, datetime
 from typing import List, Optional
 from pydantic import BaseModel, Field
 
@@ -93,6 +94,7 @@ class TemplateUpdate(BaseModel):
     exam_max: float
     next_term_begins: Optional[str] = None
     principal_name: Optional[str] = None
+    require_pin_for_results: bool = True
 
 
 class TemplateOut(TemplateUpdate):
@@ -148,3 +150,146 @@ class ReportSheetOut(BaseModel):
     overall_grade: str
     class_size: int
     position: str
+
+
+# -------------------- TEACHER ATTENDANCE SCHEMAS --------------------
+
+class TeacherAttendanceCheckIn(BaseModel):
+    status: str = Field(default="Present", pattern="^(Present|Late)$")
+
+
+class TeacherAttendanceOut(BaseModel):
+    id: int
+    staff_id: int
+    teacher_unique_id: str
+    teacher_name: str
+    attendance_date: date
+    clock_in_time: datetime
+    status: str
+
+
+# -------------------- TIMETABLE & TEACHING ANALYSIS SCHEMAS --------------------
+
+class TimetableSlotCreate(BaseModel):
+    staff_id: int
+    class_id: int
+    subject_id: int
+    day_of_week: str = Field(..., pattern="^(Monday|Tuesday|Wednesday|Thursday|Friday)$")
+    period_label: str
+    start_time: str
+    end_time: str
+
+
+class TimetableSlotOut(BaseModel):
+    id: int
+    staff_id: int
+    teacher_unique_id: str
+    teacher_name: str
+    class_id: int
+    class_name: str
+    subject_id: int
+    subject_name: str
+    day_of_week: str
+    period_label: str
+    start_time: str
+    end_time: str
+    signed_in_today: bool = False
+
+
+class PeriodSignInCreate(BaseModel):
+    timetable_slot_id: int
+    topic_taught: Optional[str] = None
+
+
+class PeriodSignInLogOut(BaseModel):
+    id: int
+    timetable_slot_id: int
+    staff_id: int
+    teacher_name: str
+    class_id: int
+    class_name: str
+    subject_id: int
+    subject_name: str
+    lesson_date: date
+    signed_in_at: datetime
+    topic_taught: Optional[str] = None
+
+
+class SubjectTeachingAnalysisOut(BaseModel):
+    subject_id: int
+    subject_name: str
+    class_id: int
+    class_name: str
+    staff_id: int
+    teacher_name: str
+    scheduled_slots_per_week: int
+    total_period_sign_ins: int
+    students_scored_count: int
+    total_class_students: int
+    coverage_percentage: float
+
+
+# -------------------- SHEET LOCK & TAMPER ALERT SCHEMAS --------------------
+
+class SheetLockToggle(BaseModel):
+    class_id: int
+    subject_id: int
+    is_locked: bool
+
+
+class SheetLockOut(BaseModel):
+    id: int
+    class_id: int
+    class_name: str
+    subject_id: int
+    subject_name: str
+    academic_session: str
+    term: str
+    is_locked: bool
+    updated_at: datetime
+
+
+class ScoreTamperLogOut(BaseModel):
+    id: int
+    staff_id: int
+    teacher_name: str
+    student_id: int
+    student_name: str
+    class_id: int
+    class_name: str
+    subject_id: int
+    subject_name: str
+    academic_session: str
+    term: str
+    action_type: str
+    old_values: Optional[str] = None
+    new_values: Optional[str] = None
+    is_acknowledged: bool
+    created_at: datetime
+
+
+# -------------------- PARENT RESULT PIN SCHEMAS --------------------
+
+class ResultPinGenerateRequest(BaseModel):
+    count: int = Field(default=10, ge=1, le=200)
+    max_uses: int = Field(default=5, ge=1, le=50)
+    academic_session: Optional[str] = None
+    term: Optional[str] = None
+
+
+class ResultPinOut(BaseModel):
+    id: int
+    pin_code: str
+    serial_number: str
+    academic_session: str
+    term: str
+    bound_student_id: Optional[int] = None
+    uses_count: int
+    max_uses: int
+    is_active: bool
+    created_at: datetime
+
+
+class VerifyPinRequest(BaseModel):
+    student_id: int
+    pin_code: str

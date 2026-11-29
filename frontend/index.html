@@ -3,319 +3,483 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>School Assessment & Result Portal</title>
+  <title>Assessment &amp; Result Portal</title>
   <link rel="stylesheet" href="./css/styles.css" />
 </head>
 <body>
-  <header class="topbar no-print">
-    <div>
-      <h1>School Assessment &amp; Result Portal</h1>
-      <p class="subtitle">Admin Configuration &bull; Staff Score Entry &bull; Student Report Sheets</p>
-    </div>
-    <div class="topbar-actions">
-      <span id="apiBadge" class="badge">Checking API...</span>
-      <span id="userBadge" class="badge hidden"></span>
-      <button id="logoutBtn" class="btn btn-secondary hidden" type="button">Logout</button>
-    </div>
-  </header>
+  <div id="toast" class="toast" aria-live="polite"></div>
 
-  <main class="container">
-    <div id="banner" class="banner hidden no-print"></div>
+  <!-- AUTH / PARENT LOOKUP VIEW -->
+  <main id="auth-view" class="auth-wrapper">
+    <section class="auth-card">
+      <div class="auth-header">
+        <h1>Assessment &amp; Result Portal</h1>
+        <p class="subtitle">AL-HILAL MODEL ACADEMY &bull; 2026/2027 First Term</p>
+      </div>
 
-    <!-- LOGIN PORTAL -->
-    <section id="loginView" class="card login-card">
-      <h2>Portal Sign In</h2>
-      <p class="muted">Sign in with your Admin ID, Staff ID, or Student Admission Number.</p>
-      <form id="loginForm" class="stack">
+      <div class="mode-switch" role="tablist">
+        <button type="button" id="mode-staff-btn" class="mode-btn active" data-mode="staff">
+          Staff / Admin Login
+        </button>
+        <button type="button" id="mode-parent-btn" class="mode-btn" data-mode="parent">
+          Parent Result Check
+        </button>
+      </div>
+
+      <!-- Staff / Admin / Student Login Form -->
+      <form id="login-form" class="stack-form">
         <label>
-          Username / Staff ID / Admission No.
-          <input type="text" id="loginUsername" placeholder="e.g. admin" required />
+          Unique ID / Username
+          <input type="text" id="login-username" placeholder="e.g. admin or STU-001" required />
         </label>
         <label>
           Password
-          <input type="password" id="loginPassword" placeholder="Enter password" required />
+          <input type="password" id="login-password" placeholder="Enter your password" required />
         </label>
-        <button class="btn btn-primary" type="submit">Sign In</button>
+        <button type="submit" class="btn-primary">Sign In</button>
+        <p id="login-error" class="error-text"></p>
       </form>
-      <div class="hint-box">
-        <strong>Default Admin Demo Login:</strong> Username <code>admin</code> &bull; Password <code>admin123</code>
-      </div>
+
+      <!-- Parent Result Lookup Form -->
+      <form id="parent-lookup-form" class="stack-form hidden">
+        <label>
+          Student ID or Admission No.
+          <input type="text" id="parent-student-id" placeholder="e.g. 2 or STU-001" required />
+        </label>
+        <label>
+          Result PIN
+          <input type="text" id="parent-pin" placeholder="Enter Result PIN" required />
+        </label>
+        <button type="submit" class="btn-primary">Check Result</button>
+        <p id="parent-lookup-error" class="error-text"></p>
+      </form>
     </section>
+  </main>
 
-    <!-- ADMIN PORTAL -->
-    <section id="adminView" class="hidden">
-      <div class="tabs no-print">
-        <button class="tab active" data-tab="tabTemplate">1. Report Sheet Template</button>
-        <button class="tab" data-tab="tabAcademics">2. Classes &amp; Subjects</button>
-        <button class="tab" data-tab="tabAccounts">3. Staff &amp; Student Accounts</button>
-        <button class="tab" data-tab="tabPreview">4. Preview Student Report</button>
+  <!-- MAIN PORTAL VIEW -->
+  <div id="portal-view" class="portal-shell hidden">
+    <aside class="sidebar">
+      <div class="brand-box">
+        <h2>AL-HILAL MODEL ACADEMY</h2>
+        <span class="term-pill">2026/2027 &bull; First Term</span>
       </div>
 
-      <!-- TAB 1: REPORT SHEET TEMPLATE -->
-      <div id="tabTemplate" class="tab-panel card">
-        <h2>Assessment &amp; Report Sheet Template Configuration</h2>
-        <p class="muted">Configure school details, active term/session, and assessment weightings (must total 100).</p>
-        <form id="templateForm" class="grid-2">
-          <label>School Name <input type="text" id="tplSchoolName" required /></label>
-          <label>School Motto <input type="text" id="tplSchoolMotto" required /></label>
-          <label>School Address <input type="text" id="tplSchoolAddress" required /></label>
-          <label>Principal Name <input type="text" id="tplPrincipalName" required /></label>
-          <label>Academic Session <input type="text" id="tplSession" required /></label>
-          <label>Current Term <input type="text" id="tplTerm" required /></label>
-          <label>1st Assessment Label <input type="text" id="tplCa1Label" required /></label>
-          <label>1st Assessment Max Score <input type="number" step="0.5" id="tplCa1Max" required /></label>
-          <label>2nd Assessment Label <input type="text" id="tplCa2Label" required /></label>
-          <label>2nd Assessment Max Score <input type="number" step="0.5" id="tplCa2Max" required /></label>
-          <label>Exam Label <input type="text" id="tplExamLabel" required /></label>
-          <label>Exam Max Score <input type="number" step="0.5" id="tplExamMax" required /></label>
-          <label>Next Term Begins <input type="text" id="tplNextTerm" required /></label>
-          <div class="align-end">
-            <button class="btn btn-primary" type="submit">Save Report Template</button>
-          </div>
-        </form>
-      </div>
+      <nav class="nav-list">
+        <button type="button" class="nav-btn active" data-tab="assessments">Assessments</button>
+        <button type="button" class="nav-btn" data-tab="attendance">Teacher Attendance</button>
+        <button type="button" class="nav-btn" data-tab="timetable">Timetable &amp; Sign-In</button>
+        <button type="button" class="nav-btn admin-only" data-tab="management">Management, Locks &amp; Billing</button>
+        <button type="button" class="nav-btn" data-tab="reports">Report Sheet &amp; PIN</button>
+      </nav>
+    </aside>
 
-      <!-- TAB 2: CLASSES, SUBJECTS & ASSIGNMENTS -->
-      <div id="tabAcademics" class="tab-panel hidden grid-3">
-        <div class="card">
-          <h3>Create Class</h3>
-          <form id="classForm" class="stack">
-            <label>Class Name <input type="text" id="className" placeholder="e.g. JSS 1A" required /></label>
-            <label>Section / Level <input type="text" id="classLevel" placeholder="e.g. Junior Secondary" /></label>
-            <button class="btn btn-primary" type="submit">Add Class</button>
-          </form>
-          <ul id="classList" class="clean-list"></ul>
+    <div class="content-area">
+      <header class="topbar">
+        <div class="topbar-meta">
+          <span id="current-user-label" class="user-badge"></span>
+          <span id="subscription-badge" class="status-pill">Subscriptions: Active</span>
         </div>
+        <button type="button" id="logout-btn" class="btn-secondary">Logout</button>
+      </header>
 
+      <!-- TAB 1: ASSESSMENTS -->
+      <section id="tab-assessments" class="tab-panel active">
         <div class="card">
-          <h3>Create Subject</h3>
-          <form id="subjectForm" class="stack">
-            <label>Subject Name <input type="text" id="subjectName" placeholder="e.g. Arabic Language" required /></label>
-            <label>Subject Code <input type="text" id="subjectCode" placeholder="e.g. ARB101" /></label>
-            <button class="btn btn-primary" type="submit">Add Subject</button>
-          </form>
-          <ul id="subjectList" class="clean-list"></ul>
-        </div>
-
-        <div class="card">
-          <h3>Assign Subject to Staff</h3>
-          <form id="assignForm" class="stack">
-            <label>Staff Member <select id="assignStaffId" required></select></label>
-            <label>Class <select id="assignClassId" required></select></label>
-            <label>Subject <select id="assignSubjectId" required></select></label>
-            <button class="btn btn-primary" type="submit">Assign Teacher</button>
-          </form>
-          <ul id="assignmentList" class="clean-list"></ul>
-        </div>
-      </div>
-
-      <!-- TAB 3: CREATE STAFF & STUDENT ACCOUNTS -->
-      <div id="tabAccounts" class="tab-panel hidden grid-2">
-        <div class="card">
-          <h3>Create Staff or Student Account</h3>
-          <form id="userForm" class="stack">
+          <h3>Score Entry Sheet</h3>
+          <div class="grid-form">
             <label>
-              Account Role
-              <select id="userRole" required>
-                <option value="staff">Staff (Teacher)</option>
-                <option value="student">Student</option>
-                <option value="admin">Admin</option>
+              Class
+              <select id="score-class-select">
+                <option value="">-- Select Class --</option>
               </select>
             </label>
             <label>
-              Staff ID / Admission Number (Login Username)
-              <input type="text" id="userUsername" placeholder="e.g. STF/001 or ADM/2026/014" required />
+              Subject
+              <select id="score-subject-select">
+                <option value="">-- Select Subject --</option>
+              </select>
             </label>
-            <label>Full Name <input type="text" id="userFullName" placeholder="e.g. Aisha Suleiman" required /></label>
-            <label>Gender
-              <select id="userGender">
+            <div class="align-end">
+              <button type="button" id="load-scores-btn" class="btn-primary">Load Sheet</button>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table id="scores-table">
+              <thead>
+                <tr>
+                  <th>Student ID</th>
+                  <th>Admission No.</th>
+                  <th>Student Name</th>
+                  <th>CA1</th>
+                  <th>CA2</th>
+                  <th>Exam</th>
+                  <th>Total</th>
+                  <th>Grade</th>
+                </tr>
+              </thead>
+              <tbody id="scores-tbody">
+                <tr><td colspan="8" class="muted">Select a class and subject, then click Load Sheet.</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="actions-row">
+            <button type="button" id="save-scores-btn" class="btn-primary">Save Scores</button>
+            <span id="scores-status" class="status-msg"></span>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: TEACHER ATTENDANCE -->
+      <section id="tab-attendance" class="tab-panel">
+        <div class="card">
+          <h3>Teacher Attendance</h3>
+          <form id="attendance-form" class="grid-form">
+            <label>
+              Staff Member
+              <select id="attendance-staff-select"></select>
+            </label>
+            <label>
+              Date
+              <input type="date" id="attendance-date" />
+            </label>
+            <label>
+              Status
+              <select id="attendance-status">
+                <option value="Present">Present</option>
+                <option value="Late">Late</option>
+                <option value="Absent">Absent</option>
+              </select>
+            </label>
+            <div class="align-end">
+              <button type="submit" class="btn-primary">Record Attendance</button>
+            </div>
+          </form>
+          <p id="attendance-msg" class="status-msg"></p>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Staff</th>
+                  <th>Date</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="attendance-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: TIMETABLE & SIGN-IN -->
+      <section id="tab-timetable" class="tab-panel">
+        <div class="card admin-only">
+          <h3>Add Timetable Slot</h3>
+          <form id="timetable-slot-form" class="grid-form">
+            <label>
+              Teacher
+              <select id="slot-teacher-select"></select>
+            </label>
+            <label>
+              Class
+              <select id="slot-class-select"></select>
+            </label>
+            <label>
+              Subject
+              <select id="slot-subject-select"></select>
+            </label>
+            <label>
+              Day
+              <select id="slot-day">
+                <option value="Monday">Monday</option>
+                <option value="Tuesday">Tuesday</option>
+                <option value="Wednesday">Wednesday</option>
+                <option value="Thursday">Thursday</option>
+                <option value="Friday">Friday</option>
+              </select>
+            </label>
+            <label>
+              Period
+              <input type="text" id="slot-period" placeholder="e.g. 1st Period" required />
+            </label>
+            <label>
+              Start - End
+              <input type="text" id="slot-time" placeholder="08:00 - 08:40" />
+            </label>
+            <div class="align-end">
+              <button type="submit" class="btn-primary">Add Slot</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <h3>Class Timetable &amp; Period Sign-In</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Day</th>
+                  <th>Period</th>
+                  <th>Class</th>
+                  <th>Subject</th>
+                  <th>Teacher</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="timetable-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: MANAGEMENT, LOCKS & BILLING -->
+      <section id="tab-management" class="tab-panel admin-only">
+        <div class="card">
+          <h3>Add Student Account</h3>
+          <form id="add-student-form" class="grid-form">
+            <label>
+              Admission No. / Username
+              <input type="text" id="student-username" placeholder="e.g. STU-001" required />
+            </label>
+            <label>
+              Full Name
+              <input type="text" id="student-fullname" placeholder="e.g. Zainab Musa" required />
+            </label>
+            <label>
+              Password
+              <input type="password" id="student-password" placeholder="Set password" required />
+            </label>
+            <label>
+              Class
+              <select id="student-class-select">
+                <option value="">-- Select Class --</option>
+              </select>
+            </label>
+            <label>
+              Gender (Optional)
+              <select id="student-gender">
+                <option value="">-- Optional --</option>
                 <option value="Male">Male</option>
                 <option value="Female">Female</option>
               </select>
             </label>
-            <label id="studentClassWrap" class="hidden">
-              Student Class
-              <select id="userClassId"></select>
+            <label>
+              Parent Phone (Optional)
+              <input type="text" id="student-parent-phone" placeholder="e.g. 08012345678" />
             </label>
-            <label>Initial Password <input type="text" id="userPassword" value="123456" required /></label>
-            <button class="btn btn-primary" type="submit">Create Account</button>
+            <div class="align-end">
+              <button type="submit" class="btn-primary">Create Student</button>
+            </div>
           </form>
+          <p id="add-student-status" class="status-msg"></p>
+        </div>
+
+        <div class="card admin-only">
+  <h3>Assign Subject &amp; Class to Teacher</h3>
+  <form id="assign-staff-form" class="grid-form">
+    <label>
+      Teacher
+      <select id="assign-staff-select" required></select>
+    </label>
+    <label>
+      Class
+      <select id="assign-class-select" required></select>
+    </label>
+    <label>
+      Subject
+      <select id="assign-subject-select" required></select>
+    </label>
+    <div class="align-end">
+      <button type="submit" class="btn-primary">Assign Teacher</button>
+    </div>
+  </form>
+  <p id="assign-staff-status" class="status-msg"></p>
+</div>
+
+        <div class="card">
+          <h3>Add Teacher Account</h3>
+          <form id="add-teacher-form" class="grid-form">
+            <label>
+              Teacher Unique ID / Username
+              <input type="text" id="teacher-username" placeholder="e.g. STF-002" required />
+            </label>
+            <label>
+              Full Name
+              <input type="text" id="teacher-fullname" placeholder="e.g. Amina Yusuf" required />
+            </label>
+            <label>
+              Email Address
+              <input type="email" id="teacher-email" placeholder="teacher@school.edu" />
+            </label>
+            <label>
+              Password
+              <input type="password" id="teacher-password" placeholder="Set password" required />
+            </label>
+            <div class="align-end">
+              <button type="submit" class="btn-primary">Create Teacher</button>
+            </div>
+          </form>
+          <p id="add-teacher-status" class="status-msg"></p>
         </div>
 
         <div class="card">
-          <h3>Registered Portal Accounts</h3>
+          <h3>Subscription &amp; Result PIN Activation</h3>
+          <form id="subscription-form" class="grid-form">
+            <label>
+              Student ID or Admission No.
+              <input type="text" id="sub-student-id" placeholder="e.g. 2 or STU-001" required />
+            </label>
+            <label>
+              Term / Session Plan
+              <input type="text" id="sub-plan" value="2026/2027 First Term" required />
+            </label>
+            <label>
+              Payment Status
+              <select id="sub-status">
+                <option value="paid">Paid / Active</option>
+                <option value="unpaid">Unpaid / Suspended</option>
+              </select>
+            </label>
+            <label>
+              Payment Reference / Receipt No.
+              <input type="text" id="sub-reference" placeholder="e.g. RCT-2026-001" />
+            </label>
+            <div class="align-end">
+              <button type="submit" class="btn-primary">Update Subscription &amp; PIN</button>
+            </div>
+          </form>
+          <p id="subscription-status" class="status-msg"></p>
+
           <div class="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>ID / Adm No.</th>
-                  <th>Full Name</th>
-                  <th>Role</th>
-                  <th>Class</th>
+                  <th>Student ID</th>
+                  <th>Admission No.</th>
+                  <th>Student Name</th>
+                  <th>Plan</th>
+                  <th>Status</th>
+                  <th>Reference</th>
+                  <th>Result PIN</th>
+                  <th>Updated At</th>
                 </tr>
               </thead>
-              <tbody id="usersTableBody"></tbody>
+              <tbody id="subscriptions-tbody"></tbody>
             </table>
           </div>
         </div>
-      </div>
 
-      <!-- TAB 4: PREVIEW ANY STUDENT REPORT -->
-      <div id="tabPreview" class="tab-panel hidden card">
-        <h3>Inspect &amp; Print Student Report Sheet</h3>
-        <div class="row">
-          <select id="adminPreviewStudentSelect"></select>
-          <button id="adminLoadReportBtn" class="btn btn-primary" type="button">Load Report Sheet</button>
-        </div>
-      </div>
-    </section>
+        <div class="card">
+          <h3>Teaching Coverage, Sheet Locks &amp; Result PINs</h3>
+          <div id="management-overview" class="stats-grid"></div>
 
-    <!-- STAFF PORTAL -->
-    <section id="staffView" class="hidden">
-      <div class="card">
-        <h2>Staff Assessment &amp; Score Entry Portal</h2>
-        <p class="muted">Select one of your assigned classes and subjects to record CA and Exam scores.</p>
-        <div class="row">
-          <label class="grow">
-            Assigned Class &amp; Subject
-            <select id="staffAssignmentSelect"></select>
-          </label>
-          <button id="loadSheetBtn" class="btn btn-primary" type="button">Load Score Sheet</button>
-        </div>
-
-        <div id="scoreSheetContainer" class="hidden">
+          <!-- RECORD SHEET LOCKS TABLE -->
+          <h4>Record Sheet Locks</h4>
+          <p id="sheet-lock-status" class="status-msg"></p>
           <div class="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>Admission No.</th>
-                  <th>Student Name</th>
-                  <th id="thCa1">1st CA (20)</th>
-                  <th id="thCa2">2nd CA (20)</th>
-                  <th id="thExam">Exam (60)</th>
-                  <th>Total</th>
-                  <th>Grade</th>
+                  <th>Class</th>
+                  <th>Subject</th>
+                  <th>Term / Session</th>
+                  <th>Status</th>
                   <th>Action</th>
                 </tr>
               </thead>
-              <tbody id="scoreEntryBody"></tbody>
+              <tbody id="sheet-locks-tbody">
+                <tr><td colspan="5" class="muted">Loading record sheets...</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="actions-row">
+            <button type="button" id="generate-pin-btn" class="btn-secondary">Generate Standalone PIN</button>
+            <span id="pin-output" class="status-msg"></span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>PIN Code</th>
+                  <th>Serial</th>
+                  <th>Bound Student ID</th>
+                  <th>Uses</th>
+                  <th>Active</th>
+                </tr>
+              </thead>
+              <tbody id="pins-tbody"></tbody>
             </table>
           </div>
         </div>
-      </div>
+      </section>
 
-      <div class="card">
-        <h3>Attendance, Affective Ratings &amp; Form Teacher Remarks</h3>
-        <form id="summaryForm" class="grid-2">
-          <label>Select Student <select id="summaryStudentId" required></select></label>
-          <label>Days School Opened <input type="number" id="sumDaysOpened" value="65" required /></label>
-          <label>Days Present <input type="number" id="sumDaysPresent" value="62" required /></label>
-          <label>Punctuality
-            <select id="sumPunctuality">
-              <option>Excellent</option>
-              <option selected>Very Good</option>
-              <option>Good</option>
-              <option>Fair</option>
-            </select>
-          </label>
-          <label>Neatness
-            <select id="sumNeatness">
-              <option selected>Excellent</option>
-              <option>Very Good</option>
-              <option>Good</option>
-              <option>Fair</option>
-            </select>
-          </label>
-          <label>Conduct
-            <select id="sumConduct">
-              <option>Excellent</option>
-              <option selected>Very Good</option>
-              <option>Good</option>
-              <option>Fair</option>
-            </select>
-          </label>
-          <label>Form Teacher Remark
-            <input type="text" id="sumTeacherRemark" value="A diligent and well-behaved student." />
-          </label>
-          <label>Principal Remark
-            <input type="text" id="sumPrincipalRemark" value="Good result. Keep working hard." />
-          </label>
-          <div>
-            <button class="btn btn-primary" type="submit">Save Termly Remarks</button>
+      <!-- TAB 5: REPORT SHEET & PIN -->
+      <section id="tab-reports" class="tab-panel">
+        <div class="card no-print">
+          <h3>Student Report Sheet Lookup</h3>
+          <form id="report-lookup-form" class="grid-form">
+            <label>
+              Student ID or Admission No.
+              <input type="text" id="report-student-id" placeholder="e.g. 2 or STU-001" required />
+            </label>
+            <label>
+              Result PIN (if required)
+              <input type="text" id="report-pin" placeholder="Enter PIN" />
+            </label>
+            <div class="align-end">
+              <button type="submit" class="btn-primary">Load Report Sheet</button>
+            </div>
+          </form>
+          <p id="report-error" class="error-text"></p>
+        </div>
+
+        <div id="report-sheet-container" class="card report-sheet hidden">
+          <div class="report-header">
+            <div>
+              <h2 id="rep-school-name">AL-HILAL MODEL ACADEMY</h2>
+              <p id="rep-term-info">2026/2027 &bull; First Term</p>
+            </div>
+            <button type="button" id="print-report-btn" class="btn-secondary no-print">Print Report</button>
           </div>
-        </form>
-      </div>
-    </section>
 
-    <!-- REPORT SHEET RENDERER (VISIBLE TO STUDENTS & ADMIN PREVIEW) -->
-    <section id="reportSheetSection" class="hidden">
-      <div class="report-toolbar no-print">
-        <h2>Student Termly Report Sheet</h2>
-        <button id="printReportBtn" class="btn btn-primary" type="button">Print / Save as PDF</button>
-      </div>
+          <div id="rep-student-meta" class="meta-grid"></div>
 
-      <div id="reportPaper" class="report-paper">
-        <div class="report-header">
-          <h2 id="repSchoolName">SCHOOL NAME</h2>
-          <p id="repSchoolMotto" class="motto">Motto</p>
-          <p id="repSchoolAddress">Address</p>
-          <div class="report-title-bar">TERMLY CONTINUOUS ASSESSMENT &amp; EXAMINATION REPORT SHEET</div>
-        </div>
-
-        <div class="student-meta-grid">
-          <div><strong>Student Name:</strong> <span id="repStudentName"></span></div>
-          <div><strong>Admission No.:</strong> <span id="repAdmissionNo"></span></div>
-          <div><strong>Class:</strong> <span id="repClassName"></span></div>
-          <div><strong>Gender:</strong> <span id="repGender"></span></div>
-          <div><strong>Academic Session:</strong> <span id="repSession"></span></div>
-          <div><strong>Term:</strong> <span id="repTerm"></span></div>
-          <div><strong>Class Position:</strong> <span id="repPosition"></span></div>
-          <div><strong>Next Term Begins:</strong> <span id="repNextTerm"></span></div>
-        </div>
-
-        <table class="report-table">
-          <thead>
-            <tr>
-              <th>Subject</th>
-              <th id="repThCa1">1st CA</th>
-              <th id="repThCa2">2nd CA</th>
-              <th id="repThExam">Exam</th>
-              <th>Total (100)</th>
-              <th>Grade</th>
-              <th>Remark</th>
-            </tr>
-          </thead>
-          <tbody id="repScoresBody"></tbody>
-        </table>
-
-        <div class="report-summary-box">
-          <div><strong>Marks Obtainable:</strong> <span id="repMaxObtainable"></span></div>
-          <div><strong>Total Marks Obtained:</strong> <span id="repGrandTotal"></span></div>
-          <div><strong>Term Average:</strong> <span id="repAverage"></span>%</div>
-          <div><strong>Overall Grade:</strong> <span id="repOverallGrade"></span></div>
-        </div>
-
-        <div class="report-footer-grid">
-          <div class="box">
-            <h4>Attendance &amp; Behavioral Assessment</h4>
-            <p><strong>Attendance:</strong> <span id="repAttendance"></span></p>
-            <p><strong>Punctuality:</strong> <span id="repPunctuality"></span></p>
-            <p><strong>Neatness:</strong> <span id="repNeatness"></span></p>
-            <p><strong>Conduct:</strong> <span id="repConduct"></span></p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Subject</th>
+                  <th>CA1</th>
+                  <th>CA2</th>
+                  <th>Exam</th>
+                  <th>Total</th>
+                  <th>Grade</th>
+                  <th>Remark</th>
+                </tr>
+              </thead>
+              <tbody id="rep-scores-tbody"></tbody>
+            </table>
           </div>
-          <div class="box">
-            <h4>Remarks &amp; Authorization</h4>
-            <p><strong>Form Teacher's Remark:</strong> <span id="repTeacherRemark"></span></p>
-            <p><strong>Principal's Remark:</strong> <span id="repPrincipalRemark"></span></p>
-            <p class="signature-line"><strong>Principal:</strong> <span id="repPrincipalName"></span></p>
+
+          <div id="rep-summary-box" class="meta-grid"></div>
+
+          <div class="actions-row no-print">
+            <label class="grow">
+              Principal's Remark
+              <input type="text" id="principal-remark-input" placeholder="Enter principal remark..." />
+            </label>
+            <div class="align-end">
+              <button type="button" id="save-remark-btn" class="btn-primary">Save Remark</button>
+            </div>
           </div>
         </div>
-      </div>
-    </section>
-  </main>
+      </section>
+    </div>
+  </div>
 
-  <script src="./js/api.js"></script>
-  <script src="./js/auth.js"></script>
-  <script src="./js/app.js"></script>
+  <script type="module" src="./js/app.js"></script>
 </body>
 </html>

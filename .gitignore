@@ -7,12 +7,14 @@ __pycache__/
 venv/
 env/
 
-# Local database & environment secrets
+# Environment & secrets
+.env
+.env.*
+
+# Local SQLite database
 *.db
 *.sqlite
 *.sqlite3
-.env
-.env.*
 
 # Editor & OS files
 .vscode/

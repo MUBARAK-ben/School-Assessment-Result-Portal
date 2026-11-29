@@ -1,213 +1,62 @@
-const DEFAULT_LOCAL_API = "http://127.0.0.1:8000";
+export const STORAGE_TOKEN_KEY = "edupulse_portal_token";
 
-export const API_BASE =
-  window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost"
-    ? DEFAULT_LOCAL_API
-    : "https://school-assessment-result-portal-1.onrender.com";
+export function getToken() {
+  return localStorage.getItem(STORAGE_TOKEN_KEY) || "";
+}
 
-async function request(path, { method = "GET", body = null, token = null } = {}) {
-  const headers = {};
-  if (body !== null) {
-    headers["Content-Type"] = "application/json";
+export function setToken(token) {
+  if (token) {
+    localStorage.setItem(STORAGE_TOKEN_KEY, token);
+  } else {
+    localStorage.removeItem(STORAGE_TOKEN_KEY);
   }
-  const cleanToken =
-    typeof token === "string" && token.trim() && token !== "null" && token !== "undefined"
-      ? token.trim()
-      : null;
-  if (cleanToken) {
-    headers.Authorization = `Bearer ${cleanToken}`;
+}
+
+export async function apiRequest(path, options = {}) {
+  const token = getToken();
+  const headers = {
+    "Content-Type": "application/json",
+    ...(options.headers || {}),
+  };
+
+  if (token) {
+    headers["Authorization"] = `Bearer ${token}`;
   }
 
-  const res = await fetch(`${API_BASE}${path}`, {
-    method,
+  const response = await fetch(path, {
+    ...options,
     headers,
-    body: body !== null ? JSON.stringify(body) : null,
   });
 
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const message =
-      typeof data.detail === "string"
-        ? data.detail
-        : Array.isArray(data.detail)
-          ? data.detail.map((d) => d.msg || d).join(", ")
-          : `Request failed (${res.status})`;
+  let data = null;
+  try {
+    data = await response.json();
+  } catch {
+    data = null;
+  }
+
+  if (!response.ok) {
+    const message = data?.detail || data?.message || `Request failed (${response.status})`;
     throw new Error(message);
   }
+
   return data;
 }
 
-// Auth
-export function loginUser(username, password) {
-  return request("/auth/login", {
-    method: "POST",
-    body: { username, password },
-  });
-}
-
-export function getCurrentUser(token) {
-  return request("/auth/me", { token });
-}
-
-// Lookup & Admin Management
-export function fetchClasses(token) {
-  return request("/classes", { token });
-}
-
-export function fetchSubjects(token) {
-  return request("/subjects", { token });
-}
-
-export function fetchStaffUsers(token) {
-  return request("/admin/users?role=staff", { token });
-}
-
-export function fetchStudentUsers(token) {
-  return request("/admin/users?role=student", { token });
-}
-
-export function createAdminUser(payload, token) {
-  return request("/admin/users", {
-    method: "POST",
-    body: payload,
-    token,
-  });
-}
-
-export function createStudent(payload, token) {
-  return request("/admin/students", {
-    method: "POST",
-    body: payload,
-    token,
-  });
-}
-
-export function createStaffAssignment(payload, token) {
-  return request("/admin/assignments", {
-    method: "POST",
-    body: payload,
-    token,
-  });
-}
-
-// Subscriptions & Billing
-export function fetchSubscriptions(token) {
-  return request("/admin/subscriptions", { token }).catch(() =>
-    request("/subscriptions", { token }).catch(() => ({ items: [] }))
-  );
-}
-
-export function updateStudentSubscription(payload, token) {
-  return request("/admin/subscriptions", {
-    method: "POST",
-    body: payload,
-    token,
-  }).catch(() =>
-    request("/subscriptions", {
-      method: "POST",
-      body: payload,
-      token,
-    })
-  );
-}
-
-// Assessments & Scores
-export function fetchAssessmentSheet(classId, subjectId, token) {
-  const params = new URLSearchParams({ class_id: classId, subject_id: subjectId });
-  return request(`/staff/scores?${params.toString()}`, { token });
-}
-
-export function saveAssessmentScores(payload, token) {
-  return request("/assessments/scores", {
-    method: "POST",
-    body: payload,
-    token,
-  });
-}
-
-// Attendance & Timetable
-export function fetchAttendance(dateStr, token) {
-  const query = dateStr ? `?date=${encodeURIComponent(dateStr)}` : "";
-  return request(`/admin/attendance${query}`, { token }).catch(() =>
-    request(`/attendance${query}`, { token })
-  );
-}
-
-export function signAttendance(payload, token) {
-  return request("/attendance/teachers", {
-    method: "POST",
-    body: payload,
-    token,
-  });
-}
-
-export function fetchTimetable(token) {
-  return request("/timetable", { token });
-}
-
-export function createTimetableSlot(payload, token) {
-  return request("/timetable/slots", {
-    method: "POST",
-    body: payload,
-    token,
-  });
-}
-
-export function signTimetablePeriod(slotId, token) {
-  return request(`/timetable/${slotId}/sign`, {
-    method: "POST",
-    token,
-  });
-}
-
-// Management Analysis, Sheet Locks, Tamper Logs, PINs & Report Sheet
-export function fetchTeachingAnalysis(token) {
-  return request("/admin/teaching-analysis", { token });
-}
-
-export function fetchSheetLocks(token) {
-  return request("/admin/sheet-locks", { token });
-}
-
-export function toggleSheetLock(payload, token) {
-  return request("/admin/sheet-locks/toggle", {
-    method: "POST",
-    body: payload,
-    token,
-  });
-}
-
-export function fetchResultPins(token) {
-  return request("/admin/result-pins", { token });
-}
-
-export function fetchTamperLogs(token, unacknowledgedOnly = false) {
-  return request(`/admin/tamper-logs?unacknowledged_only=${Boolean(unacknowledgedOnly)}`, {
-    token,
-  });
-}
-
-export function generateResultPin(payload, token) {
-  return request("/admin/result-pins/generate", {
-    method: "POST",
-    body: payload,
-    token,
-  });
-}
-
-export function fetchReportSheet(studentId, pin, token) {
-  const params = new URLSearchParams();
-  if (pin) params.set("pin", pin);
-  const query = params.toString() ? `?${params.toString()}` : "";
-  return request(`/reports/student/${encodeURIComponent(studentId)}${query}`, {
-    token,
-  });
-}
-
-export function saveReportRemarks(payload, token) {
-  return request("/reports/remarks", {
-    method: "POST",
-    body: payload,
-    token,
-  });
+export function downloadCsv(filename, rows) {
+  if (!rows || rows.length === 0) return;
+  const escapeCell = (val) => {
+    const str = val === null || val === undefined ? "" : String(val);
+    return `"${str.replace(/"/g, '""')}"`;
+  };
+  const csvContent = rows.map((r) => r.map(escapeCell).join(",")).join("\n");
+  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.setAttribute("download", filename);
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
 }

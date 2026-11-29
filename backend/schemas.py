@@ -1,5 +1,4 @@
-from datetime import date, datetime
-from typing import List, Optional
+from typing import Optional, List
 from pydantic import BaseModel, Field
 
 
@@ -8,49 +7,52 @@ class LoginRequest(BaseModel):
     password: str
 
 
+class ParentLookupRequest(BaseModel):
+    admission_no: str
+    pin_code: str
+    session_term: Optional[str] = None
+
+
+class PortalSettingsUpdate(BaseModel):
+    school_name: Optional[str] = None
+    school_motto: Optional[str] = None
+    school_address: Optional[str] = None
+    school_contact: Optional[str] = None
+    active_session_term: Optional[str] = None
+    results_locked: Optional[bool] = None
+    grading_locked: Optional[bool] = None
+    lock_message: Optional[str] = None
+
+
+class TermCreate(BaseModel):
+    label: str
+    set_active: bool = True
+
+
+class GradingRuleItem(BaseModel):
+    grade: str
+    min_score: float = Field(ge=0, le=100)
+    max_score: float = Field(ge=0, le=100)
+    remark: str
+    sort_order: int = 0
+
+
+class GradingScaleUpdate(BaseModel):
+    rules: List[GradingRuleItem]
+
+
 class UserCreate(BaseModel):
-    username: str = Field(..., min_length=2, max_length=80)
-    full_name: str = Field(..., min_length=2, max_length=150)
-    email: Optional[str] = None
-    password: str = Field(..., min_length=4)
-    role: str = Field(..., pattern="^(admin|staff|student)$")
-    class_id: Optional[int] = None
-    gender: Optional[str] = None
-
-
-class UserOut(BaseModel):
-    id: int
-    username: str
+    staff_id: str
     full_name: str
+    role: str = "teacher"
     email: Optional[str] = None
-    role: str
-    class_id: Optional[int] = None
-    class_name: Optional[str] = None
-    gender: Optional[str] = None
-    is_active: bool
-
-    class Config:
-        from_attributes = True
-
-
-class TokenResponse(BaseModel):
-    access_token: str
-    token_type: str = "bearer"
-    user: UserOut
+    phone: Optional[str] = None
+    password: str
 
 
 class ClassCreate(BaseModel):
+    section: str = "General"
     name: str
-    level: Optional[str] = None
-    form_teacher_id: Optional[int] = None
-
-
-class ClassOut(BaseModel):
-    id: int
-    name: str
-    level: Optional[str] = None
-    form_teacher_id: Optional[int] = None
-    student_count: int = 0
 
 
 class SubjectCreate(BaseModel):
@@ -58,238 +60,60 @@ class SubjectCreate(BaseModel):
     code: Optional[str] = None
 
 
-class SubjectOut(BaseModel):
-    id: int
-    name: str
-    code: Optional[str] = None
-
-
 class AssignmentCreate(BaseModel):
-    staff_id: int
+    teacher_id: int
     class_id: int
-    subject_id: int
+    subject: str
 
 
-class AssignmentOut(BaseModel):
-    id: int
-    staff_id: int
-    staff_name: str
-    class_id: int
-    class_name: str
-    subject_id: int
-    subject_name: str
-
-
-class TemplateUpdate(BaseModel):
-    school_name: str
-    school_motto: str
-    school_address: str
-    academic_session: str
-    current_term: str
-    ca1_label: str
-    ca1_max: float
-    ca2_label: str
-    ca2_max: float
-    exam_label: str
-    exam_max: float
-    next_term_begins: Optional[str] = None
-    principal_name: Optional[str] = None
-    require_pin_for_results: bool = True
-
-
-class TemplateOut(TemplateUpdate):
-    id: int
-
-    class Config:
-        from_attributes = True
-
-
-class ScoreEntry(BaseModel):
-    student_id: int
-    class_id: int
-    subject_id: int
-    ca1: float = Field(..., ge=0)
-    ca2: float = Field(..., ge=0)
-    exam: float = Field(..., ge=0)
-
-
-class ScoreOut(BaseModel):
-    id: int
-    student_id: int
-    student_name: str
+class StudentCreate(BaseModel):
     admission_no: str
-    subject_id: int
-    subject_name: str
-    ca1: float
-    ca2: float
-    exam: float
-    total: float
-    grade: str
-    remark: str
+    full_name: str
+    gender: Optional[str] = "Male"
+    guardian_name: Optional[str] = None
+    guardian_phone: Optional[str] = None
+    fee_cleared: bool = True
+    class_id: int
 
 
-class SummaryUpdate(BaseModel):
+class StudentFeeUpdate(BaseModel):
+    fee_cleared: bool
+
+
+class PinGenerateRequest(BaseModel):
     student_id: int
-    days_opened: int = 65
-    days_present: int = 60
-    punctuality: str = "Very Good"
-    neatness: str = "Very Good"
-    conduct: str = "Very Good"
-    teacher_remark: str = ""
-    principal_remark: str = ""
+    session_term: Optional[str] = None
+    max_uses: int = Field(default=10, ge=1, le=200)
 
 
-class ReportSheetOut(BaseModel):
-    template: TemplateOut
-    student: UserOut
-    scores: List[ScoreOut]
-    summary: SummaryUpdate
-    grand_total: float
-    max_obtainable: float
-    average: float
-    overall_grade: str
-    class_size: int
-    position: str
+class PinActionRequest(BaseModel):
+    action: str  # "rotate", "revoke", "activate"
 
 
-# -------------------- TEACHER ATTENDANCE SCHEMAS --------------------
-
-class TeacherAttendanceCheckIn(BaseModel):
-    status: str = Field(default="Present", pattern="^(Present|Late)$")
-
-
-class TeacherAttendanceOut(BaseModel):
-    id: int
-    staff_id: int
-    teacher_unique_id: str
-    teacher_name: str
-    attendance_date: date
-    clock_in_time: datetime
-    status: str
-
-
-# -------------------- TIMETABLE & TEACHING ANALYSIS SCHEMAS --------------------
-
-class TimetableSlotCreate(BaseModel):
-    staff_id: int
-    class_id: int
-    subject_id: int
-    day_of_week: str = Field(..., pattern="^(Monday|Tuesday|Wednesday|Thursday|Friday)$")
-    period_label: str
-    start_time: str
-    end_time: str
-
-
-class TimetableSlotOut(BaseModel):
-    id: int
-    staff_id: int
-    teacher_unique_id: str
-    teacher_name: str
-    class_id: int
-    class_name: str
-    subject_id: int
-    subject_name: str
-    day_of_week: str
-    period_label: str
-    start_time: str
-    end_time: str
-    signed_in_today: bool = False
-
-
-class PeriodSignInCreate(BaseModel):
-    timetable_slot_id: int
-    topic_taught: Optional[str] = None
-
-
-class PeriodSignInLogOut(BaseModel):
-    id: int
-    timetable_slot_id: int
-    staff_id: int
-    teacher_name: str
-    class_id: int
-    class_name: str
-    subject_id: int
-    subject_name: str
-    lesson_date: date
-    signed_in_at: datetime
-    topic_taught: Optional[str] = None
-
-
-class SubjectTeachingAnalysisOut(BaseModel):
-    subject_id: int
-    subject_name: str
-    class_id: int
-    class_name: str
-    staff_id: int
-    teacher_name: str
-    scheduled_slots_per_week: int
-    total_period_sign_ins: int
-    students_scored_count: int
-    total_class_students: int
-    coverage_percentage: float
-
-
-# -------------------- SHEET LOCK & TAMPER ALERT SCHEMAS --------------------
-
-class SheetLockToggle(BaseModel):
-    class_id: int
-    subject_id: int
-    is_locked: bool
-
-
-class SheetLockOut(BaseModel):
-    id: int
-    class_id: int
-    class_name: str
-    subject_id: int
-    subject_name: str
-    academic_session: str
-    term: str
-    is_locked: bool
-    updated_at: datetime
-
-
-class ScoreTamperLogOut(BaseModel):
-    id: int
-    staff_id: int
-    teacher_name: str
+class ScoreItem(BaseModel):
     student_id: int
-    student_name: str
+    ca1: float = Field(default=0, ge=0, le=20)
+    ca2: float = Field(default=0, ge=0, le=20)
+    exam: float = Field(default=0, ge=0, le=60)
+    teacher_comment: Optional[str] = None
+
+
+class BulkScoreSaveRequest(BaseModel):
     class_id: int
-    class_name: str
-    subject_id: int
-    subject_name: str
-    academic_session: str
-    term: str
-    action_type: str
-    old_values: Optional[str] = None
-    new_values: Optional[str] = None
-    is_acknowledged: bool
-    created_at: datetime
+    subject: str
+    session_term: Optional[str] = None
+    scores: List[ScoreItem]
 
 
-# -------------------- PARENT RESULT PIN SCHEMAS --------------------
-
-class ResultPinGenerateRequest(BaseModel):
-    count: int = Field(default=10, ge=1, le=200)
-    max_uses: int = Field(default=5, ge=1, le=50)
-    academic_session: Optional[str] = None
-    term: Optional[str] = None
-
-
-class ResultPinOut(BaseModel):
-    id: int
-    pin_code: str
-    serial_number: str
-    academic_session: str
-    term: str
-    bound_student_id: Optional[int] = None
-    uses_count: int
-    max_uses: int
-    is_active: bool
-    created_at: datetime
-
-
-class VerifyPinRequest(BaseModel):
+class TermRemarkSaveRequest(BaseModel):
     student_id: int
-    pin_code: str
+    session_term: Optional[str] = None
+    form_teacher_remark: Optional[str] = None
+    principal_remark: Optional[str] = None
+
+
+class AttendanceSignInRequest(BaseModel):
+    log_type: str  # "school" or "class"
+    class_name: Optional[str] = None
+    subject: Optional[str] = None
+    note: Optional[str] = None

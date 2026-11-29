@@ -3,483 +3,538 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Assessment &amp; Result Portal</title>
-  <link rel="stylesheet" href="./css/styles.css" />
+  <title>School Assessment &amp; Result Portal</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/css/styles.css" />
 </head>
 <body>
-  <div id="toast" class="toast" aria-live="polite"></div>
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <!-- AUTH / PARENT LOOKUP VIEW -->
-  <main id="auth-view" class="auth-wrapper">
-    <section class="auth-card">
-      <div class="auth-header">
-        <h1>Assessment &amp; Result Portal</h1>
-        <p class="subtitle">AL-HILAL MODEL ACADEMY &bull; 2026/2027 First Term</p>
+  <!-- ==================== 1. AUTH & PARENT RESULT VIEW ==================== -->
+  <main id="auth-view" class="auth-shell">
+    <div class="auth-grid">
+      <div class="auth-card">
+        <div class="brand-header">
+          <div class="brand-badge">ACADEMIC &amp; RESULT SUITE</div>
+          <h1 id="auth-school-name">AL-HILAL MODEL ACADEMY</h1>
+          <p id="auth-school-motto" class="motto-text">Knowledge, Character &amp; Excellence</p>
+          <p id="portal-subtitle" class="term-subtext">2026/2027 First Term</p>
+          <div class="status-row">
+            <span id="lock-status-pill" class="pill pill-open">Results Open</span>
+          </div>
+        </div>
+
+        <div class="mode-tabs" role="tablist">
+          <button type="button" id="mode-staff-btn" class="tab-btn active">Staff / Admin Login</button>
+          <button type="button" id="mode-parent-btn" class="tab-btn">Parent / Student Check</button>
+        </div>
+
+        <!-- Staff / Admin Login Form -->
+        <form id="login-form" class="form-stack">
+          <div class="field">
+            <label for="login-username">Staff ID / Username</label>
+            <input type="text" id="login-username" placeholder="e.g. admin or TCH-001" autocomplete="username" required />
+          </div>
+          <div class="field">
+            <label for="login-password">Password</label>
+            <input type="password" id="login-password" placeholder="Enter your password" autocomplete="current-password" required />
+          </div>
+          <button type="submit" id="login-submit-btn" class="btn btn-primary btn-full">Sign In to Portal</button>
+          <p id="login-error" class="error-text"></p>
+        </form>
+
+        <!-- Parent / Student Result Lookup Form -->
+        <form id="parent-lookup-form" class="form-stack hidden">
+          <div class="field">
+            <label for="parent-student-id">Admission / Student ID</label>
+            <input type="text" id="parent-student-id" placeholder="e.g. ADM-2026-001" required />
+          </div>
+          <div class="field">
+            <label for="parent-pin">Result Subscription PIN</label>
+            <input type="text" id="parent-pin" placeholder="e.g. A8K9P-2X7M1" required />
+          </div>
+          <div class="field">
+            <label for="parent-term-select">Session &amp; Term</label>
+            <select id="parent-term-select"></select>
+          </div>
+          <button type="submit" id="parent-submit-btn" class="btn btn-primary btn-full">Check Official Result</button>
+          <p id="parent-lookup-error" class="error-text"></p>
+        </form>
+      </div>
+    </div>
+
+    <!-- Stable, Non-Blinking Official Result Card -->
+    <section id="parent-result-card" class="result-sheet hidden">
+      <div class="result-sheet-header">
+        <div>
+          <div class="report-tag">OFFICIAL STUDENT REPORT SHEET</div>
+          <h2 id="res-school-name">AL-HILAL MODEL ACADEMY</h2>
+          <p id="res-school-motto" class="muted"></p>
+          <p id="res-school-meta" class="muted"></p>
+          <p id="res-session-term" class="term-highlight"></p>
+        </div>
+        <div class="no-print action-group">
+          <button type="button" id="print-result-btn" class="btn btn-primary">Print Report Card</button>
+          <button type="button" id="close-result-btn" class="btn btn-danger">Close</button>
+        </div>
       </div>
 
-      <div class="mode-switch" role="tablist">
-        <button type="button" id="mode-staff-btn" class="mode-btn active" data-mode="staff">
-          Staff / Admin Login
-        </button>
-        <button type="button" id="mode-parent-btn" class="mode-btn" data-mode="parent">
-          Parent Result Check
-        </button>
+      <div class="student-meta-grid">
+        <div><span>Student Name</span><strong id="res-student-name">-</strong></div>
+        <div><span>Admission No</span><strong id="res-admission-no">-</strong></div>
+        <div><span>Section &amp; Class</span><strong id="res-class-name">-</strong></div>
+        <div><span>Gender</span><strong id="res-gender">-</strong></div>
+        <div><span>Guardian</span><strong id="res-guardian">-</strong></div>
+        <div><span>Remaining PIN Uses</span><strong id="res-pin-left">-</strong></div>
       </div>
 
-      <!-- Staff / Admin / Student Login Form -->
-      <form id="login-form" class="stack-form">
-        <label>
-          Unique ID / Username
-          <input type="text" id="login-username" placeholder="e.g. admin or STU-001" required />
-        </label>
-        <label>
-          Password
-          <input type="password" id="login-password" placeholder="Enter your password" required />
-        </label>
-        <button type="submit" class="btn-primary">Sign In</button>
-        <p id="login-error" class="error-text"></p>
-      </form>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Subject</th>
+              <th>CA 1 (20)</th>
+              <th>CA 2 (20)</th>
+              <th>Exam (60)</th>
+              <th>Total (100)</th>
+              <th>Grade</th>
+              <th>Remark</th>
+              <th>Teacher Note</th>
+            </tr>
+          </thead>
+          <tbody id="res-scores-tbody"></tbody>
+        </table>
+      </div>
 
-      <!-- Parent Result Lookup Form -->
-      <form id="parent-lookup-form" class="stack-form hidden">
-        <label>
-          Student ID or Admission No.
-          <input type="text" id="parent-student-id" placeholder="e.g. 2 or STU-001" required />
-        </label>
-        <label>
-          Result PIN
-          <input type="text" id="parent-pin" placeholder="Enter Result PIN" required />
-        </label>
-        <button type="submit" class="btn-primary">Check Result</button>
-        <p id="parent-lookup-error" class="error-text"></p>
-      </form>
+      <div class="result-summary-bar">
+        <div><span>Subjects</span><strong id="res-subj-count">0</strong></div>
+        <div><span>Grand Total</span><strong id="res-grand-total">0</strong></div>
+        <div><span>Average</span><strong id="res-average">0%</strong></div>
+        <div><span>Class Position</span><strong id="res-position">-</strong></div>
+        <div><span>Overall Grade</span><strong id="res-overall-grade">-</strong></div>
+      </div>
+
+      <div class="remarks-grid">
+        <div class="remark-box">
+          <span>Form Teacher's Remark</span>
+          <p id="res-form-remark">No remark recorded yet.</p>
+        </div>
+        <div class="remark-box">
+          <span>Principal / Head's Remark</span>
+          <p id="res-principal-remark">No remark recorded yet.</p>
+        </div>
+      </div>
+
+      <div class="grading-key-box">
+        <h4>Active Grading Scale Key</h4>
+        <div id="res-grading-key" class="grading-chips"></div>
+      </div>
     </section>
   </main>
 
-  <!-- MAIN PORTAL VIEW -->
-  <div id="portal-view" class="portal-shell hidden">
-    <aside class="sidebar">
-      <div class="brand-box">
-        <h2>AL-HILAL MODEL ACADEMY</h2>
-        <span class="term-pill">2026/2027 &bull; First Term</span>
+  <!-- ==================== 2. ADMIN DASHBOARD VIEW ==================== -->
+  <section id="admin-view" class="dashboard-shell hidden">
+    <header class="topbar">
+      <div>
+        <div class="role-badge admin-badge">ADMINISTRATION CONSOLE</div>
+        <h2 id="admin-school-title">AL-HILAL MODEL ACADEMY</h2>
+        <p class="subtext">Active Term: <strong id="admin-active-term">-</strong> • Signed in as <strong id="admin-user-label">Admin</strong></p>
+      </div>
+      <div class="topbar-actions">
+        <button type="button" id="toggle-lock-btn" class="btn btn-warning">Lock Results</button>
+        <button type="button" class="btn btn-outline logout-btn">Logout</button>
+      </div>
+    </header>
+
+    <div class="stats-grid">
+      <div class="stat-card"><span>Teachers</span><strong id="stat-teachers">0</strong></div>
+      <div class="stat-card"><span>Students</span><strong id="stat-students">0</strong></div>
+      <div class="stat-card"><span>Classes</span><strong id="stat-classes">0</strong></div>
+      <div class="stat-card"><span>Subjects</span><strong id="stat-subjects">0</strong></div>
+      <div class="stat-card"><span>Active Result PINs</span><strong id="stat-pins">0</strong></div>
+    </div>
+
+    <nav class="subnav">
+      <button type="button" class="nav-pill active" data-admin-tab="tab-terms-structure">1. Terms, Sections, Classes &amp; Subjects</button>
+      <button type="button" class="nav-pill" data-admin-tab="tab-teachers">2. Teachers &amp; Assignments</button>
+      <button type="button" class="nav-pill" data-admin-tab="tab-students">3. Students &amp; Fees</button>
+      <button type="button" class="nav-pill" data-admin-tab="tab-pins">4. Result PINs</button>
+      <button type="button" class="nav-pill" data-admin-tab="tab-grading-results">5. Grading Scale &amp; Results Review</button>
+      <button type="button" class="nav-pill" data-admin-tab="tab-attendance">6. Attendance Logs</button>
+      <button type="button" class="nav-pill" data-admin-tab="tab-settings">7. Branding &amp; Lock Settings</button>
+    </nav>
+
+    <!-- Tab 1: Sessions/Terms, Sections, Classes & Subjects -->
+    <div id="tab-terms-structure" class="admin-panel">
+      <div class="card">
+        <h3>Sessions &amp; Terms Management</h3>
+        <form id="add-term-form" class="inline-form">
+          <input type="text" id="term-label-input" placeholder="e.g. 2026/2027 Second Term" required />
+          <label class="check-label"><input type="checkbox" id="term-set-active" checked /> Set as Active Term</label>
+          <button type="submit" class="btn btn-primary">Save / Activate Term</button>
+        </form>
+        <div id="terms-list-chips" class="chip-list"></div>
       </div>
 
-      <nav class="nav-list">
-        <button type="button" class="nav-btn active" data-tab="assessments">Assessments</button>
-        <button type="button" class="nav-btn" data-tab="attendance">Teacher Attendance</button>
-        <button type="button" class="nav-btn" data-tab="timetable">Timetable &amp; Sign-In</button>
-        <button type="button" class="nav-btn admin-only" data-tab="management">Management, Locks &amp; Billing</button>
-        <button type="button" class="nav-btn" data-tab="reports">Report Sheet &amp; PIN</button>
-      </nav>
-    </aside>
-
-    <div class="content-area">
-      <header class="topbar">
-        <div class="topbar-meta">
-          <span id="current-user-label" class="user-badge"></span>
-          <span id="subscription-badge" class="status-pill">Subscriptions: Active</span>
-        </div>
-        <button type="button" id="logout-btn" class="btn-secondary">Logout</button>
-      </header>
-
-      <!-- TAB 1: ASSESSMENTS -->
-      <section id="tab-assessments" class="tab-panel active">
+      <div class="split-grid">
         <div class="card">
-          <h3>Score Entry Sheet</h3>
-          <div class="grid-form">
-            <label>
-              Class
-              <select id="score-class-select">
-                <option value="">-- Select Class --</option>
-              </select>
-            </label>
-            <label>
-              Subject
-              <select id="score-subject-select">
-                <option value="">-- Select Subject --</option>
-              </select>
-            </label>
-            <div class="align-end">
-              <button type="button" id="load-scores-btn" class="btn-primary">Load Sheet</button>
-            </div>
-          </div>
-
-          <div class="table-wrap">
-            <table id="scores-table">
-              <thead>
-                <tr>
-                  <th>Student ID</th>
-                  <th>Admission No.</th>
-                  <th>Student Name</th>
-                  <th>CA1</th>
-                  <th>CA2</th>
-                  <th>Exam</th>
-                  <th>Total</th>
-                  <th>Grade</th>
-                </tr>
-              </thead>
-              <tbody id="scores-tbody">
-                <tr><td colspan="8" class="muted">Select a class and subject, then click Load Sheet.</td></tr>
-              </tbody>
-            </table>
-          </div>
-
-          <div class="actions-row">
-            <button type="button" id="save-scores-btn" class="btn-primary">Save Scores</button>
-            <span id="scores-status" class="status-msg"></span>
-          </div>
-        </div>
-      </section>
-
-      <!-- TAB 2: TEACHER ATTENDANCE -->
-      <section id="tab-attendance" class="tab-panel">
-        <div class="card">
-          <h3>Teacher Attendance</h3>
-          <form id="attendance-form" class="grid-form">
-            <label>
-              Staff Member
-              <select id="attendance-staff-select"></select>
-            </label>
-            <label>
-              Date
-              <input type="date" id="attendance-date" />
-            </label>
-            <label>
-              Status
-              <select id="attendance-status">
-                <option value="Present">Present</option>
-                <option value="Late">Late</option>
-                <option value="Absent">Absent</option>
-              </select>
-            </label>
-            <div class="align-end">
-              <button type="submit" class="btn-primary">Record Attendance</button>
-            </div>
+          <h3>Sections &amp; Classes</h3>
+          <form id="add-class-form" class="inline-form">
+            <select id="cls-section">
+              <option value="Nursery">Nursery</option>
+              <option value="Primary">Primary</option>
+              <option value="Junior Secondary" selected>Junior Secondary</option>
+              <option value="Senior Secondary">Senior Secondary</option>
+              <option value="General">General</option>
+            </select>
+            <input type="text" id="cls-name" placeholder="Class Name (e.g. JSS 1B)" required />
+            <button type="submit" class="btn btn-primary">Add Class</button>
           </form>
-          <p id="attendance-msg" class="status-msg"></p>
-
           <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Staff</th>
-                  <th>Date</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody id="attendance-tbody"></tbody>
+            <table class="data-table">
+              <thead><tr><th>Section</th><th>Class</th><th>Students</th></tr></thead>
+              <tbody id="classes-tbody"></tbody>
             </table>
           </div>
         </div>
-      </section>
-
-      <!-- TAB 3: TIMETABLE & SIGN-IN -->
-      <section id="tab-timetable" class="tab-panel">
-        <div class="card admin-only">
-          <h3>Add Timetable Slot</h3>
-          <form id="timetable-slot-form" class="grid-form">
-            <label>
-              Teacher
-              <select id="slot-teacher-select"></select>
-            </label>
-            <label>
-              Class
-              <select id="slot-class-select"></select>
-            </label>
-            <label>
-              Subject
-              <select id="slot-subject-select"></select>
-            </label>
-            <label>
-              Day
-              <select id="slot-day">
-                <option value="Monday">Monday</option>
-                <option value="Tuesday">Tuesday</option>
-                <option value="Wednesday">Wednesday</option>
-                <option value="Thursday">Thursday</option>
-                <option value="Friday">Friday</option>
-              </select>
-            </label>
-            <label>
-              Period
-              <input type="text" id="slot-period" placeholder="e.g. 1st Period" required />
-            </label>
-            <label>
-              Start - End
-              <input type="text" id="slot-time" placeholder="08:00 - 08:40" />
-            </label>
-            <div class="align-end">
-              <button type="submit" class="btn-primary">Add Slot</button>
-            </div>
-          </form>
-        </div>
 
         <div class="card">
-          <h3>Class Timetable &amp; Period Sign-In</h3>
+          <h3>Subjects Catalog</h3>
+          <form id="add-subject-form" class="inline-form">
+            <input type="text" id="sub-name" placeholder="Subject Name (e.g. Arabic Literature)" required />
+            <input type="text" id="sub-code" placeholder="Code (e.g. ARB)" style="max-width:120px;" />
+            <button type="submit" class="btn btn-primary">Add Subject</button>
+          </form>
           <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Day</th>
-                  <th>Period</th>
-                  <th>Class</th>
-                  <th>Subject</th>
-                  <th>Teacher</th>
-                  <th>Action</th>
-                </tr>
-              </thead>
-              <tbody id="timetable-tbody"></tbody>
+            <table class="data-table">
+              <thead><tr><th>Code</th><th>Subject</th></tr></thead>
+              <tbody id="subjects-tbody"></tbody>
             </table>
           </div>
         </div>
-      </section>
-
-      <!-- TAB 4: MANAGEMENT, LOCKS & BILLING -->
-      <section id="tab-management" class="tab-panel admin-only">
-        <div class="card">
-          <h3>Add Student Account</h3>
-          <form id="add-student-form" class="grid-form">
-            <label>
-              Admission No. / Username
-              <input type="text" id="student-username" placeholder="e.g. STU-001" required />
-            </label>
-            <label>
-              Full Name
-              <input type="text" id="student-fullname" placeholder="e.g. Zainab Musa" required />
-            </label>
-            <label>
-              Password
-              <input type="password" id="student-password" placeholder="Set password" required />
-            </label>
-            <label>
-              Class
-              <select id="student-class-select">
-                <option value="">-- Select Class --</option>
-              </select>
-            </label>
-            <label>
-              Gender (Optional)
-              <select id="student-gender">
-                <option value="">-- Optional --</option>
-                <option value="Male">Male</option>
-                <option value="Female">Female</option>
-              </select>
-            </label>
-            <label>
-              Parent Phone (Optional)
-              <input type="text" id="student-parent-phone" placeholder="e.g. 08012345678" />
-            </label>
-            <div class="align-end">
-              <button type="submit" class="btn-primary">Create Student</button>
-            </div>
-          </form>
-          <p id="add-student-status" class="status-msg"></p>
-        </div>
-
-        <div class="card admin-only">
-  <h3>Assign Subject &amp; Class to Teacher</h3>
-  <form id="assign-staff-form" class="grid-form">
-    <label>
-      Teacher
-      <select id="assign-staff-select" required></select>
-    </label>
-    <label>
-      Class
-      <select id="assign-class-select" required></select>
-    </label>
-    <label>
-      Subject
-      <select id="assign-subject-select" required></select>
-    </label>
-    <div class="align-end">
-      <button type="submit" class="btn-primary">Assign Teacher</button>
+      </div>
     </div>
-  </form>
-  <p id="assign-staff-status" class="status-msg"></p>
-</div>
 
-        <div class="card">
-          <h3>Add Teacher Account</h3>
-          <form id="add-teacher-form" class="grid-form">
-            <label>
-              Teacher Unique ID / Username
-              <input type="text" id="teacher-username" placeholder="e.g. STF-002" required />
-            </label>
-            <label>
-              Full Name
-              <input type="text" id="teacher-fullname" placeholder="e.g. Amina Yusuf" required />
-            </label>
-            <label>
-              Email Address
-              <input type="email" id="teacher-email" placeholder="teacher@school.edu" />
-            </label>
-            <label>
-              Password
-              <input type="password" id="teacher-password" placeholder="Set password" required />
-            </label>
-            <div class="align-end">
-              <button type="submit" class="btn-primary">Create Teacher</button>
-            </div>
-          </form>
-          <p id="add-teacher-status" class="status-msg"></p>
+    <!-- Tab 2: Teachers & Class Assignments -->
+    <div id="tab-teachers" class="admin-panel hidden">
+      <div class="card">
+        <h3>Register Teacher Account</h3>
+        <form id="add-teacher-form" class="inline-form">
+          <input type="text" id="tch-staff-id" placeholder="Staff ID (e.g. TCH-001)" required />
+          <input type="text" id="tch-name" placeholder="Full Name" required />
+          <input type="text" id="tch-phone" placeholder="Phone Number" />
+          <input type="email" id="tch-email" placeholder="Email (optional)" />
+          <input type="password" id="tch-password" placeholder="Password" required />
+          <button type="submit" class="btn btn-primary">Add Teacher</button>
+        </form>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr><th>Staff ID</th><th>Full Name</th><th>Phone</th><th>Assignments</th><th>Action</th></tr>
+            </thead>
+            <tbody id="teachers-tbody"></tbody>
+          </table>
         </div>
+      </div>
 
-        <div class="card">
-          <h3>Subscription &amp; Result PIN Activation</h3>
-          <form id="subscription-form" class="grid-form">
-            <label>
-              Student ID or Admission No.
-              <input type="text" id="sub-student-id" placeholder="e.g. 2 or STU-001" required />
-            </label>
-            <label>
-              Term / Session Plan
-              <input type="text" id="sub-plan" value="2026/2027 First Term" required />
-            </label>
-            <label>
-              Payment Status
-              <select id="sub-status">
-                <option value="paid">Paid / Active</option>
-                <option value="unpaid">Unpaid / Suspended</option>
-              </select>
-            </label>
-            <label>
-              Payment Reference / Receipt No.
-              <input type="text" id="sub-reference" placeholder="e.g. RCT-2026-001" />
-            </label>
-            <div class="align-end">
-              <button type="submit" class="btn-primary">Update Subscription &amp; PIN</button>
-            </div>
-          </form>
-          <p id="subscription-status" class="status-msg"></p>
-
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Student ID</th>
-                  <th>Admission No.</th>
-                  <th>Student Name</th>
-                  <th>Plan</th>
-                  <th>Status</th>
-                  <th>Reference</th>
-                  <th>Result PIN</th>
-                  <th>Updated At</th>
-                </tr>
-              </thead>
-              <tbody id="subscriptions-tbody"></tbody>
-            </table>
-          </div>
+      <div class="card">
+        <h3>Assign Teacher to Class &amp; Subject</h3>
+        <form id="assign-teacher-form" class="inline-form">
+          <select id="assign-teacher-select" required></select>
+          <select id="assign-class-select" required></select>
+          <input type="text" id="assign-subject-input" list="subjects-datalist" placeholder="Subject (e.g. Arabic Language)" required />
+          <datalist id="subjects-datalist"></datalist>
+          <button type="submit" class="btn btn-primary">Assign Teacher</button>
+        </form>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>Teacher</th><th>Section</th><th>Class</th><th>Subject</th><th>Action</th></tr></thead>
+            <tbody id="assignments-tbody"></tbody>
+          </table>
         </div>
-
-        <div class="card">
-          <h3>Teaching Coverage, Sheet Locks &amp; Result PINs</h3>
-          <div id="management-overview" class="stats-grid"></div>
-
-          <!-- RECORD SHEET LOCKS TABLE -->
-          <h4>Record Sheet Locks</h4>
-          <p id="sheet-lock-status" class="status-msg"></p>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Class</th>
-                  <th>Subject</th>
-                  <th>Term / Session</th>
-                  <th>Status</th>
-                  <th>Action</th>
-                </tr>
-              </thead>
-              <tbody id="sheet-locks-tbody">
-                <tr><td colspan="5" class="muted">Loading record sheets...</td></tr>
-              </tbody>
-            </table>
-          </div>
-
-          <div class="actions-row">
-            <button type="button" id="generate-pin-btn" class="btn-secondary">Generate Standalone PIN</button>
-            <span id="pin-output" class="status-msg"></span>
-          </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>PIN Code</th>
-                  <th>Serial</th>
-                  <th>Bound Student ID</th>
-                  <th>Uses</th>
-                  <th>Active</th>
-                </tr>
-              </thead>
-              <tbody id="pins-tbody"></tbody>
-            </table>
-          </div>
-        </div>
-      </section>
-
-      <!-- TAB 5: REPORT SHEET & PIN -->
-      <section id="tab-reports" class="tab-panel">
-        <div class="card no-print">
-          <h3>Student Report Sheet Lookup</h3>
-          <form id="report-lookup-form" class="grid-form">
-            <label>
-              Student ID or Admission No.
-              <input type="text" id="report-student-id" placeholder="e.g. 2 or STU-001" required />
-            </label>
-            <label>
-              Result PIN (if required)
-              <input type="text" id="report-pin" placeholder="Enter PIN" />
-            </label>
-            <div class="align-end">
-              <button type="submit" class="btn-primary">Load Report Sheet</button>
-            </div>
-          </form>
-          <p id="report-error" class="error-text"></p>
-        </div>
-
-        <div id="report-sheet-container" class="card report-sheet hidden">
-          <div class="report-header">
-            <div>
-              <h2 id="rep-school-name">AL-HILAL MODEL ACADEMY</h2>
-              <p id="rep-term-info">2026/2027 &bull; First Term</p>
-            </div>
-            <button type="button" id="print-report-btn" class="btn-secondary no-print">Print Report</button>
-          </div>
-
-          <div id="rep-student-meta" class="meta-grid"></div>
-
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Subject</th>
-                  <th>CA1</th>
-                  <th>CA2</th>
-                  <th>Exam</th>
-                  <th>Total</th>
-                  <th>Grade</th>
-                  <th>Remark</th>
-                </tr>
-              </thead>
-              <tbody id="rep-scores-tbody"></tbody>
-            </table>
-          </div>
-
-          <div id="rep-summary-box" class="meta-grid"></div>
-
-          <div class="actions-row no-print">
-            <label class="grow">
-              Principal's Remark
-              <input type="text" id="principal-remark-input" placeholder="Enter principal remark..." />
-            </label>
-            <div class="align-end">
-              <button type="button" id="save-remark-btn" class="btn-primary">Save Remark</button>
-            </div>
-          </div>
-        </div>
-      </section>
+      </div>
     </div>
-  </div>
 
-  <script type="module" src="./js/app.js"></script>
+    <!-- Tab 3: Students & Fee Clearance -->
+    <div id="tab-students" class="admin-panel hidden">
+      <div class="card">
+        <div class="card-header-row">
+          <h3>Enroll Student &amp; Manage Fee Clearance</h3>
+          <button type="button" id="export-students-csv-btn" class="btn btn-outline">Export Students CSV</button>
+        </div>
+        <form id="add-student-form" class="inline-form">
+          <input type="text" id="stu-adm" placeholder="Admission No (e.g. ADM-001)" required />
+          <input type="text" id="stu-name" placeholder="Student Full Name" required />
+          <select id="stu-gender">
+            <option value="Male">Male</option>
+            <option value="Female">Female</option>
+          </select>
+          <select id="stu-class-select" required></select>
+          <input type="text" id="stu-guardian" placeholder="Guardian Name" />
+          <input type="text" id="stu-phone" placeholder="Guardian Phone" />
+          <select id="stu-fee-cleared">
+            <option value="true" selected>Fees Cleared</option>
+            <option value="false">Fee Pending</option>
+          </select>
+          <button type="submit" class="btn btn-primary">Enroll Student</button>
+        </form>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Admission No</th>
+                <th>Student Name</th>
+                <th>Class</th>
+                <th>Gender</th>
+                <th>Guardian</th>
+                <th>Fee Status</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="students-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab 4: Student Result PINs (Generate, Rotate, Revoke, Export) -->
+    <div id="tab-pins" class="admin-panel hidden">
+      <div class="card">
+        <div class="card-header-row">
+          <h3>Student Result Subscription PINs</h3>
+          <button type="button" id="export-pins-csv-btn" class="btn btn-outline">Export PINs CSV</button>
+        </div>
+        <form id="generate-pin-form" class="inline-form">
+          <select id="pin-student-select" required></select>
+          <select id="pin-term-select"></select>
+          <input type="number" id="pin-max-uses" value="10" min="1" max="200" style="max-width:110px;" title="Max Uses Allowed" />
+          <button type="submit" class="btn btn-primary">Generate PIN</button>
+        </form>
+        <div id="latest-pin-banner" class="pin-banner hidden"></div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Result PIN</th>
+                <th>Admission No</th>
+                <th>Student</th>
+                <th>Class</th>
+                <th>Term</th>
+                <th>Uses</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="pins-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab 5: Grading Scale, Results Review, Term Remarks, Print & CSV -->
+    <div id="tab-grading-results" class="admin-panel hidden">
+      <div class="card">
+        <div class="card-header-row">
+          <h3>Grading Scale Configuration</h3>
+          <div class="action-group">
+            <button type="button" id="toggle-grading-lock-btn" class="btn btn-outline">Lock Grading Scale</button>
+            <button type="button" id="save-grading-btn" class="btn btn-primary">Save Grading Scale</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr><th>Grade</th><th>Min Score</th><th>Max Score</th><th>Remark</th></tr>
+            </thead>
+            <tbody id="grading-scale-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header-row">
+          <h3>Results Review, Export &amp; Print</h3>
+          <div class="inline-form" style="margin-bottom:0;">
+            <select id="review-class-select"></select>
+            <input type="text" id="review-subject-input" list="subjects-datalist" placeholder="Subject (e.g. Arabic Language)" />
+            <button type="button" id="load-review-btn" class="btn btn-outline">Load Scores</button>
+            <button type="button" id="export-review-csv-btn" class="btn btn-outline">Export CSV</button>
+            <button type="button" id="print-review-btn" class="btn btn-primary">Print Sheet</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Admission No</th>
+                <th>Student Name</th>
+                <th>CA 1 (20)</th>
+                <th>CA 2 (20)</th>
+                <th>Exam (60)</th>
+                <th>Total (100)</th>
+                <th>Grade</th>
+                <th>Remark</th>
+                <th>Teacher Note</th>
+              </tr>
+            </thead>
+            <tbody id="admin-review-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Student Term Remarks (Form Teacher &amp; Principal)</h3>
+        <form id="term-remark-form" class="inline-form">
+          <select id="remark-student-select" required></select>
+          <input type="text" id="form-teacher-remark-input" placeholder="Form teacher remark..." style="min-width:220px;" />
+          <input type="text" id="principal-remark-input" placeholder="Principal / Head remark..." style="min-width:220px;" />
+          <button type="submit" class="btn btn-primary">Save Remarks</button>
+        </form>
+      </div>
+    </div>
+
+    <!-- Tab 6: Teacher Attendance Logs -->
+    <div id="tab-attendance" class="admin-panel hidden">
+      <div class="card">
+        <div class="card-header-row">
+          <h3>Teacher School Arrival &amp; Class Session Logs</h3>
+          <button type="button" id="export-attendance-csv-btn" class="btn btn-outline">Export Attendance CSV</button>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr><th>Teacher</th><th>Type</th><th>Class / Subject</th><th>Sign-In</th><th>Sign-Out</th><th>Note</th></tr>
+            </thead>
+            <tbody id="admin-attendance-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab 7: School Branding & Global Lock Settings -->
+    <div id="tab-settings" class="admin-panel hidden">
+      <div class="card">
+        <h3>School Identity, Active Term &amp; Result Lock Policy</h3>
+        <form id="settings-form" class="form-stack" style="max-width:600px;">
+          <div class="field">
+            <label for="set-school-name">School Name</label>
+            <input type="text" id="set-school-name" required />
+          </div>
+          <div class="field">
+            <label for="set-school-motto">School Motto / Tagline</label>
+            <input type="text" id="set-school-motto" />
+          </div>
+          <div class="field">
+            <label for="set-school-address">School Address</label>
+            <input type="text" id="set-school-address" />
+          </div>
+          <div class="field">
+            <label for="set-school-contact">School Contact (Phone / Email)</label>
+            <input type="text" id="set-school-contact" />
+          </div>
+          <div class="field">
+            <label for="set-session-term">Active Session &amp; Term</label>
+            <input type="text" id="set-session-term" required />
+          </div>
+          <div class="field">
+            <label for="set-lock-message">Notice Displayed When Results Are Locked</label>
+            <input type="text" id="set-lock-message" required />
+          </div>
+          <button type="submit" class="btn btn-primary">Save Portal Settings</button>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== 3. TEACHER WORKSPACE VIEW ==================== -->
+  <section id="teacher-view" class="dashboard-shell hidden">
+    <header class="topbar">
+      <div>
+        <div class="role-badge teacher-badge">TEACHER WORKSPACE</div>
+        <h2>Welcome, <span id="teacher-user-label">Teacher</span></h2>
+        <p class="subtext">Term: <strong id="teacher-term-label">-</strong> • <span id="teacher-lock-badge"></span></p>
+      </div>
+      <button type="button" class="btn btn-outline logout-btn">Logout</button>
+    </header>
+
+    <!-- School Arrival & Class Entry Sign-In / Sign-Out -->
+    <div class="split-grid">
+      <div class="card">
+        <h3>School Arrival &amp; Departure Sign-In</h3>
+        <p id="school-clock-status" class="subtext">Status: Not signed in to school.</p>
+        <div class="inline-form" style="margin-top:12px;">
+          <input type="text" id="school-signin-note" placeholder="Note (e.g. Morning assembly)" />
+          <button type="button" id="school-signin-btn" class="btn btn-primary">Sign In to School</button>
+          <button type="button" id="school-signout-btn" class="btn btn-danger hidden">Sign Out of School</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Class Session Sign-In / Sign-Out</h3>
+        <p id="class-clock-status" class="subtext">Status: Not currently in a class session.</p>
+        <div class="inline-form" style="margin-top:12px;">
+          <select id="class-signin-select"></select>
+          <input type="text" id="class-signin-note" placeholder="Lesson / topic note" />
+          <button type="button" id="class-signin-btn" class="btn btn-primary">Enter Class (Sign In)</button>
+          <button type="button" id="class-signout-btn" class="btn btn-danger hidden">Leave Class (Sign Out)</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- CA & Exam Score Sheet + Remarks + Export + Print -->
+    <div class="card">
+      <div class="card-header-row">
+        <h3>Assessment &amp; Exam Score Sheet</h3>
+        <div class="inline-form" style="margin-bottom:0;">
+          <select id="teacher-assignment-select"></select>
+          <button type="button" id="load-sheet-btn" class="btn btn-outline">Load Sheet</button>
+          <button type="button" id="save-scores-btn" class="btn btn-primary">Save Scores &amp; Remarks</button>
+          <button type="button" id="export-teacher-csv-btn" class="btn btn-outline">Export CSV</button>
+          <button type="button" id="print-teacher-btn" class="btn btn-outline">Print Sheet</button>
+        </div>
+      </div>
+      <p id="teacher-lock-warning" class="error-text hidden">Results are currently locked by Administration. Score editing is read-only.</p>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Admission No</th>
+              <th>Student Name</th>
+              <th>CA 1 (20)</th>
+              <th>CA 2 (20)</th>
+              <th>Exam (60)</th>
+              <th>Total (100)</th>
+              <th>Grade</th>
+              <th>Remark</th>
+              <th>Teacher Remark</th>
+            </tr>
+          </thead>
+          <tbody id="teacher-scores-tbody"></tbody>
+        </table>
+      </div>
+
+      <div class="grading-key-box" style="margin-top:16px;">
+        <h4>Active Grading Scale (Read-Only Reference)</h4>
+        <div id="teacher-grading-key" class="grading-chips"></div>
+      </div>
+    </div>
+
+    <!-- Teacher Personal Attendance Logs -->
+    <div class="card">
+      <h3>My Sign-In / Sign-Out History</h3>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr><th>Type</th><th>Class / Subject</th><th>Sign-In</th><th>Sign-Out</th><th>Note</th></tr>
+          </thead>
+          <tbody id="teacher-logs-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <script type="module" src="/js/app.js"></script>
 </body>
 </html>

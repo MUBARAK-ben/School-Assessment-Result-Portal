@@ -21,9 +21,13 @@ export function setStoredUser(user) {
 
 export async function loginWithCredentials(username, password) {
   const data = await loginApi(username, password);
-  setToken(data.access_token);
-  setStoredUser(data.user);
-  return data.user;
+  const token = data?.access_token ?? data?.token ?? data?.data?.access_token;
+  if (!token) {
+    throw new Error("No access token returned by server");
+  }
+  setToken(token);
+  setStoredUser(data.user ?? data?.data?.user ?? null);
+  return data.user ?? data?.data?.user ?? data;
 }
 
 export async function restoreSession() {

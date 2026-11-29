@@ -192,8 +192,7 @@ el("login-form")?.addEventListener("submit", async (e) => {
   const password = el("login-password").value;
 
   try {
-    const res = await loginUser(username, password);
-    const token = res.access_token || res.token;
+    const token = res?.access_token ?? res?.token ?? res?.data?.access_token;
     if (!token) throw new Error("No access token returned by server.");
     state.token = token;
     localStorage.setItem(STORAGE_TOKEN_KEY, token);

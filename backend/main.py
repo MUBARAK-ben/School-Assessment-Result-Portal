@@ -119,7 +119,7 @@ def seed_initial_data():
     try:
        ensure_schema_columns() 
        settings = db.query(PortalSettings).first()
-        if not settings:
+       if not settings:
             settings = PortalSettings(
                 school_name="AL-HILAL MODEL ACADEMY",
                 school_motto="Knowledge, Character & Excellence",

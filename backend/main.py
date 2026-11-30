@@ -132,7 +132,7 @@ def seed_initial_data():
             db.add(settings)
             db.flush()
 
-        default_terms = [
+       default_terms = [
             ("2026/2027 First Term", True),
             ("2026/2027 Second Term", False),
             ("2026/2027 Third Term", False),

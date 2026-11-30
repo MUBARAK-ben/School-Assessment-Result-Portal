@@ -92,12 +92,13 @@ app.add_middleware(
 )
 
 
-def get_active_term_label(db: Session, settings: PortalSettings) -> str:
+def get_active_term_label(db: Session, settings: PortalSettings | None) -> str:
     active_term = db.query(AcademicTerm).filter(AcademicTerm.is_active == True).first()
     if active_term:
         return active_term.label
-    return settings.active_session_term or "2026/2027 First Term"
-
+    if settings is None:
+        return "2026/2027 First Term"
+    return getattr(settings, "active_session_term", None) or "2026/2027 First Term"
 
 def get_grading_rules(db: Session):
     return db.query(GradingRule).order_by(GradingRule.sort_order.asc(), GradingRule.min_score.desc()).all()

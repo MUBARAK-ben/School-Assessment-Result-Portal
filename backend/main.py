@@ -189,7 +189,7 @@ def seed_initial_data():
             )
             db.add(admin)
 
-         db.commit()
+      db.commit()
    finally:
         db.close()
 

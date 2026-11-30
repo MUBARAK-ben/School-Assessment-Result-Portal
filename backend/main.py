@@ -112,14 +112,13 @@ def ordinal_label(rank: int) -> str:
         suffix = {1: "st", 2: "nd", 3: "rd"}.get(rank % 10, "th")
     return f"{rank}{suffix}"
 
-
 @app.on_event("startup")
 def seed_initial_data():
     db = SessionLocal()
     try:
-       ensure_schema_columns() 
-       settings = db.query(PortalSettings).first()
-       if not settings:
+        ensure_schema_columns()
+        settings = db.query(PortalSettings).first()
+        if not settings:
             settings = PortalSettings(
                 school_name="AL-HILAL MODEL ACADEMY",
                 school_motto="Knowledge, Character & Excellence",
@@ -132,16 +131,16 @@ def seed_initial_data():
             db.add(settings)
             db.flush()
 
-       default_terms = [
+        default_terms = [
             ("2026/2027 First Term", True),
             ("2026/2027 Second Term", False),
             ("2026/2027 Third Term", False),
         ]
-       if db.query(AcademicTerm).count() == 0:
+        if db.query(AcademicTerm).count() == 0:
             for label, is_act in default_terms:
                 db.add(AcademicTerm(label=label, is_active=is_act))
 
-       if db.query(GradingRule).count() == 0:
+        if db.query(GradingRule).count() == 0:
             defaults = [
                 ("A1", 75.0, 100.0, "Distinction", 1),
                 ("B2", 70.0, 74.99, "Very Good", 2),
@@ -156,7 +155,7 @@ def seed_initial_data():
             for g, lo, hi, rem, order in defaults:
                 db.add(GradingRule(grade=g, min_score=lo, max_score=hi, remark=rem, sort_order=order))
 
-       if db.query(SubjectItem).count() == 0:
+        if db.query(SubjectItem).count() == 0:
             for sname, scode in [
                 ("Mathematics", "MTH"),
                 ("English Language", "ENG"),
@@ -167,7 +166,7 @@ def seed_initial_data():
             ]:
                 db.add(SubjectItem(name=sname, code=scode))
 
-       if db.query(SchoolClass).count() == 0:
+        if db.query(SchoolClass).count() == 0:
             for sec, cname in [
                 ("Junior Secondary", "JSS 1A"),
                 ("Junior Secondary", "JSS 2A"),
@@ -176,10 +175,10 @@ def seed_initial_data():
                 ("Senior Secondary", "SS 2A"),
                 ("Senior Secondary", "SS 3A"),
             ]:
-             db.add(SchoolClass(section=sec, name=cname))
+                db.add(SchoolClass(section=sec, name=cname))
 
-       admin = db.query(User).filter(User.staff_id == "admin").first()
-       if not admin:
+        admin = db.query(User).filter(User.staff_id == "admin").first()
+        if not admin:
             admin = User(
                 staff_id="admin",
                 full_name="Portal Administrator",
@@ -188,8 +187,9 @@ def seed_initial_data():
                 password_hash=hash_password("admin123"),
             )
             db.add(admin)
-       db.commit()
-   finally:
+
+        db.commit()
+    finally:
         db.close()
 
 

@@ -60,8 +60,8 @@ def ensure_schema_columns():
         if "users" in inspector.get_table_names():
             user_cols = {c["name"] for c in inspector.get_columns("users")}
             if "staff_id" not in user_cols:
-                conn.execute(text("ALTER TABLE users ADD COLUMN staff_id VARCHAR")) 
- logger = logging.getLogger("uvicorn.error")  
+                conn.execute(text("ALTER TABLE users ADD COLUMN staff_id VARCHAR"))
+logger = logging.getLogger("uvicorn.error")  
 def init_database() -> None:
     try:
         Base.metadata.create_all(bind=engine)

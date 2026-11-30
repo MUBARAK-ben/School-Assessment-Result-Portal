@@ -176,9 +176,9 @@ def seed_initial_data():
                 ("Senior Secondary", "SS 2A"),
                 ("Senior Secondary", "SS 3A"),
             ]:
-                db.add(SchoolClass(section=sec, name=cname))
+       db.add(SchoolClass(section=sec, name=cname))
 
-        admin = db.query(User).filter(User.staff_id == "admin").first()
+       admin = db.query(User).filter(User.staff_id == "admin").first()
        if not admin:
             admin = User(
                 staff_id="admin",
@@ -190,7 +190,7 @@ def seed_initial_data():
             db.add(admin)
 
         db.commit()
-    finally:
+   finally:
         db.close()
 
 

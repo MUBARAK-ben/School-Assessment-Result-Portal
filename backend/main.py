@@ -557,7 +557,16 @@ def create_teacher(payload: UserCreate, admin: User = Depends(require_admin), db
     if db.query(User).filter(User.staff_id.ilike(staff_id)).first():
         raise HTTPException(status_code=400, detail="Staff ID already exists.")
 
+    email_prefix = payload.email.split("@")[0] if payload.email else ""
+    base_username = (getattr(payload, "username", None) or staff_id or email_prefix or "teacher").strip().lower()
+    username = base_username
+    counter = 1
+    while db.query(User).filter(User.username == username).first():
+        username = f"{base_username}_{counter}"
+        counter += 1
+
     teacher = User(
+        username=username,
         staff_id=staff_id,
         full_name=payload.full_name.strip(),
         role="teacher",
@@ -569,7 +578,6 @@ def create_teacher(payload: UserCreate, admin: User = Depends(require_admin), db
     db.commit()
     db.refresh(teacher)
     return {"message": f"Teacher {teacher.full_name} ({teacher.staff_id}) added.", "id": teacher.id}
-
 
 @app.delete("/api/admin/teachers/{teacher_id}")
 def delete_teacher(teacher_id: int, admin: User = Depends(require_admin), db: Session = Depends(get_db)):

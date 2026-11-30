@@ -137,7 +137,7 @@ def seed_initial_data():
             ("2026/2027 Second Term", False),
             ("2026/2027 Third Term", False),
         ]
-        if db.query(AcademicTerm).count() == 0:
+       if db.query(AcademicTerm).count() == 0:
             for label, is_act in default_terms:
                 db.add(AcademicTerm(label=label, is_active=is_act))
 

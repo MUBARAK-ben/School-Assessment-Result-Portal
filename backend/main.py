@@ -188,7 +188,6 @@ def seed_initial_data():
                 password_hash=hash_password("admin123"),
             )
             db.add(admin)
-
        db.commit()
    finally:
         db.close()

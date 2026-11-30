@@ -25,7 +25,8 @@ from .schemas import (
 )
 from .auth import hash_password, verify_password, create_access_token, get_current_user, require_admin
 
-
+from contextlib import asynccontextmanager
+import logging
 
 def ensure_schema_columns():
     """Safely adds any newer columns if upgrading an existing database."""
@@ -59,7 +60,8 @@ def ensure_schema_columns():
         if "users" in inspector.get_table_names():
             user_cols = {c["name"] for c in inspector.get_columns("users")}
             if "staff_id" not in user_cols:
-                conn.execute(text("ALTER TABLE users ADD COLUMN staff_id VARCHAR"))
+                conn.execute(text("ALTER TABLE users ADD COLUMN staff_id VARCHAR")) 
+ logger = logging.getLogger("uvicorn.error")  
 def init_database() -> None:
     try:
         Base.metadata.create_all(bind=engine)

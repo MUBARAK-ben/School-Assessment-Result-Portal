@@ -218,25 +218,25 @@ def seed_initial_data():
 def get_portal_info(db: Session = Depends(get_db)):
     settings = db.query(PortalSettings).first()
     active_term = get_active_term_label(db, settings)
-    terms = [t.label for t in db.query(AcademicTerm).order_by(AcademicTerm.id.asc()).all()]
-    if active_term not in terms:
+    terms = [t.label for t in db.query(AcademicTerm).all()]
+    if active_term and active_term not in terms:
         terms.insert(0, active_term)
 
     rules = [
-        {"grade": r.grade, "min_score": r.min_score, "max_score": r.max_score, "remark": r.remark}
+        {"grade": r.grade, "min_score": r.min_score, "max_score": r.max_score}
         for r in get_grading_rules(db)
     ]
 
     return {
-        "school_name": settings.school_name,
-        "school_motto": settings.school_motto,
-        "school_address": settings.school_address,
-        "school_contact": settings.school_contact,
+        "school_name": settings.school_name if settings else "EduPulse Portal",
+        "school_motto": settings.school_motto if settings else "",
+        "school_address": settings.school_address if settings else "",
+        "school_contact": settings.school_contact if settings else "",
         "session_term": active_term,
         "terms": terms,
-        "results_locked": settings.results_locked,
-        "grading_locked": settings.grading_locked,
-        "lock_message": settings.lock_message,
+        "results_locked": settings.results_locked if settings else False,
+        "grading_locked": settings.grading_locked if settings else False,
+        "lock_message": settings.lock_message if settings else "",
         "grading_scale": rules,
     }
 

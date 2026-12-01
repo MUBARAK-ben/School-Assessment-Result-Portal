@@ -242,7 +242,7 @@ class StudentResult(Base):
 class TermRemark(Base):
     __tablename__ = "term_remarks"
     __table_args__ = (
-        UniqueConstraint("student_id", "term_id", name="uq_student_term_remark"),
+        UniqueConstraint("student_id", "term_id", name="uq_term_remarks_student_term_v2"),
     )
 
     id = Column(Integer, primary_key=True, index=True)

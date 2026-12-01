@@ -188,7 +188,7 @@ CREATE TABLE IF NOT EXISTS term_remarks (
     neatness_rating INTEGER NOT NULL DEFAULT 5,
     conduct_rating INTEGER NOT NULL DEFAULT 5,
     updated_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW(),
-    CONSTRAINT uq_student_term_remark UNIQUE (student_id, term_id)
+    CONSTRAINT uq_term_remarks_student_term_v2 UNIQUE (student_id, term_id)
 );
 
 CREATE TABLE IF NOT EXISTS school_attendance_logs (

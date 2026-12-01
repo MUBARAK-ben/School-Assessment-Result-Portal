@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: al-hilal-model-academy-portal
+    runtime: python
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.0
+      - key: PORTAL_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: al-hilal-portal-db
+          property: connectionString
+
+databases:
+  - name: al-hilal-portal-db
+    plan: free

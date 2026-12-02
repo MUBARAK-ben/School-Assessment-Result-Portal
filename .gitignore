@@ -1,4 +1,9 @@
-# Python & virtual environments
+---
+
+### 2. `.gitignore`
+
+```gitignore
+# Byte-compiled / virtual environments
 __pycache__/
 *.py[cod]
 *$py.class
@@ -6,18 +11,18 @@ __pycache__/
 .venv/
 venv/
 env/
+.pytest_cache/
 
-# Environment & secrets
+# Environment variables & local SQLite databases
 .env
-.env.*
-
-# Local SQLite database
 *.db
+*.db-journal
 *.sqlite
 *.sqlite3
 
-# Editor & OS files
-.vscode/
-.idea/
+# OS & editor files
 .DS_Store
 Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json

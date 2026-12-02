@@ -1,0 +1,194 @@
+/* Official School Report Card & Receipt Layout (Screen Preview + Print/PDF) */
+.report-card-sheet {
+  background: #ffffff;
+  color: #0f172a;
+  border: 2px solid #14532d;
+  border-radius: 10px;
+  padding: 18px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.rc-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 2px solid #14532d;
+  padding-bottom: 10px;
+  margin-bottom: 10px;
+}
+
+.rc-header-center {
+  text-align: center;
+  flex: 1;
+}
+
+.rc-header-center h2 {
+  margin: 0;
+  font-size: 18px;
+  color: #14532d;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.rc-header-center p {
+  margin: 2px 0;
+  font-size: 11px;
+  color: #334155;
+}
+
+.rc-media-box {
+  width: 72px;
+  height: 72px;
+  border: 1.5px solid #94a3b8;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: #f8fafc;
+  flex-shrink: 0;
+  font-size: 10px;
+  color: #64748b;
+  text-align: center;
+}
+
+.rc-media-box img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.rc-info-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 6px 12px;
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  font-size: 11.5px;
+}
+
+.rc-scores-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-bottom: 12px;
+  font-size: 11.5px;
+}
+
+.rc-scores-table th,
+.rc-scores-table td {
+  border: 1px solid #94a3b8;
+  padding: 5px 6px;
+  text-align: center;
+}
+
+.rc-scores-table th:first-child,
+.rc-scores-table td:first-child {
+  text-align: left;
+}
+
+.rc-scores-table th {
+  background: #14532d;
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.rc-bottom-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.rc-box {
+  border: 1px solid #94a3b8;
+  border-radius: 6px;
+  padding: 8px;
+  background: #ffffff;
+}
+
+.rc-box h4 {
+  margin: 0 0 6px;
+  font-size: 11.5px;
+  color: #14532d;
+  border-bottom: 1px solid #e2e8f0;
+  padding-bottom: 3px;
+}
+
+.rc-kv-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 2px 0;
+  border-bottom: 1px dotted #e2e8f0;
+  font-size: 11px;
+}
+
+.rc-remarks-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px;
+  border-top: 1px solid #cbd5e1;
+  padding-top: 10px;
+  font-size: 11.5px;
+}
+
+.rc-sig-line {
+  margin-top: 22px;
+  border-top: 1px solid #475569;
+  padding-top: 3px;
+  font-size: 10.5px;
+  color: #475569;
+  text-align: center;
+}
+
+@media (max-width: 760px) {
+  .rc-bottom-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 10mm;
+  }
+
+  body * {
+    visibility: hidden;
+  }
+
+  #modal-backdrop,
+  #modal-card,
+  #modal-body,
+  #modal-body * {
+    visibility: visible;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .modal-backdrop {
+    position: static !important;
+    background: transparent !important;
+    padding: 0 !important;
+    display: block !important;
+  }
+
+  .modal-card {
+    max-width: 100% !important;
+    max-height: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    border-radius: 0 !important;
+  }
+
+  .report-card-sheet {
+    border: 1.5px solid #000 !important;
+    padding: 10px !important;
+  }
+}

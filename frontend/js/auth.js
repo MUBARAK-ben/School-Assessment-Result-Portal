@@ -1,58 +1,56 @@
-const AuthManager = (() => {
-  let currentUser = null;
+import { apiRequest, setToken } from "./api.js";
 
-  function getUser() {
-    return currentUser;
+const SESSION_STORAGE_KEY = "al_hilal_session_v3";
+
+export function saveSession(sessionObj) {
+  sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(sessionObj));
+  if (sessionObj?.access_token) {
+    setToken(sessionObj.access_token);
   }
+}
 
-  function isAdmin() {
-    return currentUser?.role === "admin";
+export function loadSession() {
+  try {
+    const raw = sessionStorage.getItem(SESSION_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
   }
+}
 
-  function isAuthenticated() {
-    return Boolean(currentUser && ApiClient.getToken());
-  }
+export function clearSession() {
+  sessionStorage.removeItem(SESSION_STORAGE_KEY);
+  setToken("");
+}
 
-  async function restoreSession() {
-    if (!ApiClient.getToken()) {
-      currentUser = null;
-      return null;
-    }
-    try {
-      const profile = await ApiClient.me();
-      currentUser = profile;
-      return currentUser;
-    } catch (_) {
-      ApiClient.setToken("");
-      currentUser = null;
-      return null;
-    }
-  }
-
-  async function login(identifier, password) {
-    const res = await ApiClient.login({ identifier, password });
-    ApiClient.setToken(res.access_token);
-    currentUser = res.user;
-    return currentUser;
-  }
-
-  async function logout() {
-    try {
-      await ApiClient.logout();
-    } catch (_) {
-      // Ignore network errors during logout cleanup
-    } finally {
-      ApiClient.setToken("");
-      currentUser = null;
-    }
-  }
-
-  return {
-    getUser,
-    isAdmin,
-    isAuthenticated,
-    restoreSession,
-    login,
-    logout,
+export async function loginStaff({ school_code, identifier, pin_or_password }) {
+  const res = await apiRequest("/auth/login", {
+    method: "POST",
+    auth: false,
+    body: { school_code, identifier, pin_or_password },
+  });
+  const session = {
+    mode: "staff",
+    access_token: res.access_token,
+    user: res.user,
+    school: res.school,
   };
-})();
+  saveSession(session);
+  return session;
+}
+
+export async function loginStudentParent({ school_code, admission_number, result_pin }) {
+  const res = await apiRequest("/auth/student-portal", {
+    method: "POST",
+    auth: false,
+    body: { school_code, admission_number, result_pin },
+  });
+  const session = {
+    mode: "student_parent",
+    access_token: res.access_token,
+    student: res.student,
+    school: res.school,
+  };
+  saveSession(session);
+  return session;
+}

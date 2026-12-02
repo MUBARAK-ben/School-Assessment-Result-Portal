@@ -173,8 +173,8 @@ def init_db(hash_secret_fn):
             db.add(
                 User(
                     school_id=target_school.id,
-                    full_name="Kathir Tech Limited",
-                    email="kathirtech@portal.local",
+                    full_name="Katheer Tech Limited",
+                    email="katheertech@portal.local",
                     staff_or_admission_code="KTL-001",
                     role="super_admin",
                     custom_pin_code="7788",

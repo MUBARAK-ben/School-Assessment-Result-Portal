@@ -249,8 +249,6 @@ function navItemsForSession() {
       { id: "notices", label: "School Notices" },
     ];
   }
-  const role = state.session?.user?.role;
-  const isOwner = Boolean(state.session?.user?.is_super_admin);
 
   const role = state.session?.user?.role;
   const isOwner = Boolean(state.session?.user?.is_super_admin || role === "super_admin");
@@ -346,7 +344,10 @@ async function loadPortalData() {
   if (["admin", "vp"].includes(role)) {
     state.auditLogs = await apiRequest("/audit-logs?limit=60");
   }
-  state.notices = await apiRequest("/notices");
+ state.notices = await apiRequest("/notices");
+  if (role === "super_admin" || state.session?.user?.is_super_admin) {
+    state.ownerSchools = await apiRequest("/api/schools");
+  }
 }
 
 function renderKpis() {

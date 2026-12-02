@@ -1,229 +1,348 @@
+from datetime import datetime
+from decimal import Decimal
 from typing import List, Optional
 from pydantic import BaseModel, Field
 
 
-class LoginRequest(BaseModel):
-    identifier: str = Field(..., min_length=1)
-    password: str = Field(..., min_length=1)
+# --- Auth & Multi-School ---
+class StaffLoginRequest(BaseModel):
+    school_code: str = Field(..., min_length=1)
+    identifier: str = Field(..., min_length=1)  # email, staff code, or full name
+    pin_or_password: str = Field(..., min_length=1)
 
 
-class UserOut(BaseModel):
-    id: int
-    username: str
-    staff_id: str
-    full_name: str
-    email: str
-    phone: str
-    role: str
-    is_active: bool
-
-    class Config:
-        from_attributes = True
+class StudentPortalLoginRequest(BaseModel):
+    school_code: str = Field(..., min_length=1)
+    admission_number: str = Field(..., min_length=1)
+    result_pin: Optional[str] = None
 
 
-class TeacherCreate(BaseModel):
-    full_name: str = Field(..., min_length=2)
-    staff_id: str = Field(..., min_length=2)
-    username: Optional[str] = None
-    email: Optional[str] = ""
-    phone: Optional[str] = ""
-    password: Optional[str] = "Teacher@123"
-
-
-class SettingsUpdate(BaseModel):
-    school_code: Optional[str] = None
-    school_name: Optional[str] = None
+class SchoolCreateRequest(BaseModel):
+    school_code: str = Field(..., min_length=2, max_length=40)
+    name: str = Field(..., min_length=2, max_length=180)
     motto: Optional[str] = None
     address: Optional[str] = None
-    contact_email: Optional[str] = None
-    contact_phone: Optional[str] = None
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    primary_color: str = "#14532d"
+    current_session: str = "2026/2027"
+    current_term: str = "First Term"
+    subscription_plan: str = "Annual Pro"
+    billing_currency: str = "USD"
+    annual_price_usd: Decimal = Decimal("300.00")
+    annual_price_ngn: Decimal = Decimal("300000.00")
+    ngn_per_usd: Decimal = Decimal("1360.00")
+    license_days: int = 365
+    admin_name: str = "School Principal"
+    admin_email: str = "admin@school.edu.ng"
+    admin_pin: str = "1234"
+
+
+class SchoolBrandingUpdateRequest(BaseModel):
+    name: Optional[str] = None
+    motto: Optional[str] = None
+    address: Optional[str] = None
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    logo_data: Optional[str] = None  # Base64 data URL or image URL uploaded self-service
     primary_color: Optional[str] = None
-    accent_color: Optional[str] = None
-    principal_name: Optional[str] = None
-    next_term_resumption: Optional[str] = None
-    results_published: Optional[bool] = None
-    results_locked: Optional[bool] = None
-    grading_locked: Optional[bool] = None
-    enforce_fee_clearance: Optional[bool] = None
-    max_pin_attempts: Optional[int] = Field(default=None, ge=1, le=25)
-    lock_message: Optional[str] = None
-    license_tier: Optional[str] = None
+    current_session: Optional[str] = None
+    current_term: Optional[str] = None
+    closing_date: Optional[str] = None
+    resumption_date: Optional[str] = None
+    ca1_max: Optional[int] = None
+    ca2_max: Optional[int] = None
+    exam_max: Optional[int] = None
+    whatsapp_reminder_template: Optional[str] = None
+    sms_reminder_template: Optional[str] = None
+
+
+class SubscriptionUpdateRequest(BaseModel):
     subscription_plan: Optional[str] = None
-    annual_fee_amount: Optional[float] = Field(default=None, ge=0)
-    grace_period_days: Optional[int] = Field(default=None, ge=0, le=180)
-    enforce_subscription: Optional[bool] = None
-    demo_mode_enabled: Optional[bool] = None
+    billing_currency: Optional[str] = None
+    annual_price_usd: Optional[Decimal] = None
+    annual_price_ngn: Optional[Decimal] = None
+    ngn_per_usd: Optional[Decimal] = None
+    license_status: Optional[str] = None
+    add_days: int = 365
+    payment_amount: Optional[Decimal] = None
+    payment_method: str = "Bank Transfer"
+    reference_code: Optional[str] = None
+    notes: Optional[str] = None
 
 
-class AnnualRenewalRequest(BaseModel):
-    years: int = Field(default=1, ge=1, le=5)
-    amount_paid: float = Field(default=250000.0, ge=0)
-    plan_name: Optional[str] = None
-    payment_ref: Optional[str] = None
-    notes: str = ""
-
-
-class SessionCreate(BaseModel):
-    name: str = Field(..., min_length=3)
-    set_current: bool = True
-
-
-class PromoteClassRequest(BaseModel):
-    from_class_id: int
-    to_class_id: int
-    carry_over_balance: bool = True
-
-
-class TermCreate(BaseModel):
-    session_id: int
-    name: str = Field(..., min_length=2)
-    set_active: bool = True
-
-
-class SectionCreate(BaseModel):
-    name: str = Field(..., min_length=2)
-    code: str = Field(..., min_length=2)
-    description: str = ""
-    sort_order: int = 0
-
-
-class ClassCreate(BaseModel):
-    section_id: int
-    name: str = Field(..., min_length=2)
-    level_order: int = 0
-
-
-class SubjectCreate(BaseModel):
-    name: str = Field(..., min_length=2)
-    code: str = Field(..., min_length=2)
-    max_ca_score: float = Field(40.0, gt=0)
-    max_exam_score: float = Field(60.0, gt=0)
-
-
-class AssignmentCreate(BaseModel):
-    teacher_id: int
-    class_id: int
-    subject_id: int
-    term_id: Optional[int] = None
-
-
-class StudentCreate(BaseModel):
-    admission_number: str = Field(..., min_length=2)
+# --- Staff & Custom PINs ---
+class StaffCreateRequest(BaseModel):
+    school_id: Optional[int] = None
     full_name: str = Field(..., min_length=2)
-    gender: str = "Male"
-    guardian_name: str = ""
-    guardian_phone: str = ""
-    class_id: int
-    total_fee_due: float = 0.0
-    amount_paid: float = 0.0
-    fee_cleared: bool = True
-    fee_balance: float = 0.0
-    days_present: int = 0
-    days_total: int = 0
+    role: str = Field(..., pattern="^(admin|vp|teacher|bursar|parent)$")
+    custom_pin_code: str = Field(..., min_length=3, max_length=40)  # Admin-entered custom PIN
+    email: Optional[str] = None
+    phone: Optional[str] = None
+    staff_or_admission_code: Optional[str] = None
+    is_active: bool = True
 
 
-class StudentBulkItem(BaseModel):
-    admission_number: str
-    full_name: str
-    gender: str = "Male"
-    guardian_name: str = ""
-    guardian_phone: str = ""
-    class_name: str
-    fee_cleared: bool = True
-    fee_balance: float = 0.0
+class StaffUpdateRequest(BaseModel):
+    full_name: Optional[str] = None
+    role: Optional[str] = None
+    custom_pin_code: Optional[str] = None
+    email: Optional[str] = None
+    phone: Optional[str] = None
+    staff_or_admission_code: Optional[str] = None
+    is_active: Optional[bool] = None
 
 
-class StudentBulkImport(BaseModel):
-    rows: List[StudentBulkItem]
+# --- Classes, Subjects & Students ---
+class ClassCreateRequest(BaseModel):
+    name: str = Field(..., min_length=1)
+    section: str = "Secondary"
+    form_teacher_id: Optional[int] = None
+    capacity: int = 40
 
 
-class StudentFeeUpdate(BaseModel):
-    fee_cleared: bool
-    fee_balance: float = 0.0
-    total_fee_due: Optional[float] = None
-    amount_paid: Optional[float] = None
+class SubjectCreateRequest(BaseModel):
+    class_id: Optional[int] = None
+    name: str = Field(..., min_length=1)
+    code: Optional[str] = None
+    teacher_id: Optional[int] = None
+    max_score: int = 100
 
 
-class FeePaymentCreate(BaseModel):
-    student_id: int
-    term_id: Optional[int] = None
-    amount: float = Field(..., gt=0)
-    payment_method: str = "Bank Transfer / Bursary"
-    note: str = ""
-
-
-class GradingRuleCreate(BaseModel):
-    grade: str = Field(..., min_length=1, max_length=16)
-    min_score: float = Field(..., ge=0, le=100)
-    max_score: float = Field(..., ge=0, le=100)
-    remark: str = Field(..., min_length=1, max_length=80)
-    sort_order: int = 0
-
-
-class GradingRuleUpdate(BaseModel):
-    grade: Optional[str] = None
-    min_score: Optional[float] = Field(default=None, ge=0, le=100)
-    max_score: Optional[float] = Field(default=None, ge=0, le=100)
-    remark: Optional[str] = None
-    sort_order: Optional[int] = None
-
-
-class PinGenerateRequest(BaseModel):
-    term_id: Optional[int] = None
-    student_id: Optional[int] = None
-    quantity: int = Field(10, ge=1, le=200)
-    max_uses: int = Field(5, ge=1, le=100)
-    batch_code: Optional[str] = None
-
-
-class ScoreEntryItem(BaseModel):
-    student_id: int
-    subject_id: int
-    term_id: Optional[int] = None
-    ca_score: float = Field(..., ge=0)
-    exam_score: float = Field(..., ge=0)
-    teacher_remark: str = ""
-    principal_remark: str = ""
-
-
-class BatchScoreEntry(BaseModel):
-    items: List[ScoreEntryItem]
-
-
-class TermRemarkUpdate(BaseModel):
-    student_id: int
-    term_id: Optional[int] = None
-    teacher_remark: Optional[str] = None
-    principal_remark: Optional[str] = None
-    punctuality_rating: Optional[int] = Field(default=None, ge=1, le=5)
-    neatness_rating: Optional[int] = Field(default=None, ge=1, le=5)
-    conduct_rating: Optional[int] = Field(default=None, ge=1, le=5)
-
-
-class ResultLookupRequest(BaseModel):
+class StudentCreateRequest(BaseModel):
     admission_number: str = Field(..., min_length=1)
-    pin_code: str = Field(..., min_length=1)
-    term_id: int
+    full_name: str = Field(..., min_length=2)
+    class_id: Optional[int] = None
+    gender: Optional[str] = None
+    date_of_birth: Optional[str] = None
+    passport_data: Optional[str] = None  # Self-service student passport upload
+    parent_name: Optional[str] = None
+    parent_phone: Optional[str] = None
+    parent_whatsapp: Optional[str] = None
+    parent_email: Optional[str] = None
+    result_pin: Optional[str] = None
+    lifecycle_status: str = "ACTIVE"
 
 
-class SchoolSignInRequest(BaseModel):
-    term_id: Optional[int] = None
-    note: str = ""
+class StudentUpdateRequest(BaseModel):
+    full_name: Optional[str] = None
+    class_id: Optional[int] = None
+    gender: Optional[str] = None
+    date_of_birth: Optional[str] = None
+    passport_data: Optional[str] = None
+    parent_name: Optional[str] = None
+    parent_phone: Optional[str] = None
+    parent_whatsapp: Optional[str] = None
+    parent_email: Optional[str] = None
+    result_pin: Optional[str] = None
 
 
-class SchoolSignOutRequest(BaseModel):
-    log_id: Optional[int] = None
-    note: str = ""
+class StudentLifecycleRequest(BaseModel):
+    lifecycle_status: str = Field(..., pattern="^(ACTIVE|INACTIVE|GRADUATED|TRANSFERRED)$")
+    to_class_id: Optional[int] = None
+    remarks: Optional[str] = None
 
 
-class ClassSignInRequest(BaseModel):
+# --- Admin Gate Sign-In/Out & Classroom Tracking ---
+class GateActionRequest(BaseModel):
+    staff_user_id: int
+    action: str = Field(..., pattern="^(SIGN_IN|SIGN_OUT)$")
+    log_date: Optional[str] = None
+    session_label: Optional[str] = None
+    term_label: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class ClassEntryRequest(BaseModel):
+    class_id: int
+    subject_id: Optional[int] = None
+    timetable_slot_id: Optional[int] = None
+    teacher_id: Optional[int] = None  # Used when Admin logs on behalf of a teacher
+    log_date: Optional[str] = None
+    session_label: Optional[str] = None
+    term_label: Optional[str] = None
+    topic_taught: Optional[str] = None
+
+
+class ClassExitRequest(BaseModel):
+    session_log_id: int
+    topic_taught: Optional[str] = None
+
+
+# --- Timetable, Scheme of Work & Lesson Notes ---
+class TimetableSlotCreateRequest(BaseModel):
+    class_id: int
+    subject_id: Optional[int] = None
+    teacher_id: Optional[int] = None
+    day_of_week: str
+    period_number: int = 1
+    period_label: Optional[str] = None
+    start_time: str
+    end_time: str
+    session_label: Optional[str] = None
+    term_label: Optional[str] = None
+
+
+class SchemeItemCreateRequest(BaseModel):
     class_id: int
     subject_id: int
-    term_id: Optional[int] = None
-    period_label: str = "Period 1"
-    topic_note: str = ""
+    teacher_id: Optional[int] = None
+    session_label: Optional[str] = None
+    term_label: Optional[str] = None
+    week_number: int = 1
+    topic: str
+    subtopics: Optional[str] = None
+    status: str = "PENDING"
 
 
-class ClassSignOutRequest(BaseModel):
-    log_id: int
-    topic_note: Optional[str] = None
+class LessonNoteCreateRequest(BaseModel):
+    scheme_item_id: Optional[int] = None
+    class_id: int
+    subject_id: int
+    session_label: Optional[str] = None
+    term_label: Optional[str] = None
+    week_number: int = 1
+    title: str
+    content: str
+
+
+class LessonNoteReviewRequest(BaseModel):
+    vp_status: str = Field(..., pattern="^(APPROVED|REVISION_NEEDED|SUBMITTED)$")
+    vp_remark: Optional[str] = None
+
+
+# --- Scores, Domains & Discipline ---
+class ScoreUpsertRequest(BaseModel):
+    student_id: int
+    class_id: int
+    subject_id: int
+    session_label: Optional[str] = None
+    term_label: Optional[str] = None
+    ca1_score: Decimal = Decimal("0")
+    ca2_score: Decimal = Decimal("0")
+    exam_score: Decimal = Decimal("0")
+    remark: Optional[str] = None
+
+
+class ScoreLockRequest(BaseModel):
+    class_id: int
+    subject_id: Optional[int] = None
+    session_label: Optional[str] = None
+    term_label: Optional[str] = None
+    is_locked: bool
+
+
+class DomainRatingUpsertRequest(BaseModel):
+    student_id: int
+    session_label: Optional[str] = None
+    term_label: Optional[str] = None
+    punctuality: int = 4
+    attendance_rating: int = 4
+    self_control: int = 4
+    neatness: int = 4
+    responsibility: int = 4
+    diligence: int = 4
+    attentiveness: int = 4
+    legibility: int = 4
+    accuracy: int = 4
+    sports_and_games: int = 4
+    teacher_remark: Optional[str] = None
+    vp_remark: Optional[str] = None
+    principal_remark: Optional[str] = None
+
+
+class DisciplineLogCreateRequest(BaseModel):
+    student_id: int
+    session_label: Optional[str] = None
+    term_label: Optional[str] = None
+    incident_date: Optional[str] = None
+    category: str = "CONDUCT"
+    severity: str = "MINOR"
+    description: str
+    action_taken: Optional[str] = None
+    status: str = "OPEN"
+
+
+# --- CBT ---
+class CbtTestCreateRequest(BaseModel):
+    class_id: int
+    subject_id: int
+    title: str
+    exam_type: str = "CA"
+    session_label: Optional[str] = None
+    term_label: Optional[str] = None
+    duration_minutes: int = 30
+    sync_target: str = "CA1"
+    show_result_immediately: bool = True
+
+
+class CbtQuestionCreateRequest(BaseModel):
+    question_order: int = 1
+    question_text: str
+    option_a: str
+    option_b: str
+    option_c: str
+    option_d: str
+    correct_option: str = Field(..., pattern="^(A|B|C|D)$")
+    marks: Decimal = Decimal("1.00")
+
+
+class CbtAdminControlRequest(BaseModel):
+    is_active: Optional[bool] = None
+    is_locked: Optional[bool] = None
+
+
+class CbtAnswerItem(BaseModel):
+    question_id: int
+    selected_option: Optional[str] = None
+
+
+class CbtSubmitRequest(BaseModel):
+    student_id: int
+    answers: List[CbtAnswerItem]
+
+
+# --- Bursar & Fee Reminders ---
+class FeeStructureCreateRequest(BaseModel):
+    class_id: Optional[int] = None
+    session_label: Optional[str] = None
+    term_label: Optional[str] = None
+    tuition_fee: Decimal = Decimal("0")
+    exam_fee: Decimal = Decimal("0")
+    sport_wear_fee: Decimal = Decimal("0")
+    lesson_fee: Decimal = Decimal("0")
+    pta_and_other_fee: Decimal = Decimal("0")
+
+
+class StudentFeeAccountUpsertRequest(BaseModel):
+    student_id: int
+    session_label: Optional[str] = None
+    term_label: Optional[str] = None
+    balance_brought_forward: Decimal = Decimal("0")
+    current_term_bill: Decimal = Decimal("0")
+    discount_amount: Decimal = Decimal("0")
+    discount_reason: Optional[str] = None
+
+
+class FeePaymentCreateRequest(BaseModel):
+    student_id: int
+    session_label: Optional[str] = None
+    term_label: Optional[str] = None
+    amount_paid: Decimal = Field(..., gt=0)
+    payment_method: str = "Bank Transfer"
+    reference_code: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class FeeReminderDispatchRequest(BaseModel):
+    student_id: int
+    channel: str = Field(..., pattern="^(WHATSAPP|SMS)$")
+    custom_message: Optional[str] = None
+
+
+# --- Notices ---
+class NoticeCreateRequest(BaseModel):
+    title: str
+    body: str
+    audience: str = "ALL"
+    event_date: Optional[str] = None

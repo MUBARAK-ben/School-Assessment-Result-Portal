@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Al-Hilal Complete School Portal</title>
+  <title>Katheer School Portal — Academic, CBT, Bursar &amp; Operations</title>
   <link rel="stylesheet" href="css/styles.css" />
   <link rel="stylesheet" href="css/animations.css" />
   <link rel="stylesheet" href="css/report-card.css" />
@@ -21,15 +21,15 @@
     <div class="auth-card">
       <div class="brand-header">
         <img id="auth-school-logo" class="brand-logo hidden" alt="School Logo" />
-        <div id="auth-logo-fallback" class="brand-badge gentle-pulse">AL-HILAL</div>
+        <div id="auth-logo-fallback" class="brand-badge gentle-pulse">KATHEER</div>
         <div>
-          <h1 id="auth-school-name">Al-Hilal Complete School Portal</h1>
+          <h1 id="auth-school-name">School Management &amp; Result Portal</h1>
           <p id="auth-school-motto" class="muted">Multi-School Academic, CBT, Bursar, VP &amp; Operations Platform</p>
         </div>
       </div>
 
       <div class="auth-mode-tabs" role="tablist">
-        <button type="button" class="tab-pill active" data-auth-mode="staff">Staff / Admin / VP / Bursar</button>
+        <button type="button" class="tab-pill active" data-auth-mode="staff">Staff / Admin / VP / Bursar / Owner</button>
         <button type="button" class="tab-pill" data-auth-mode="student">Parent &amp; Student Portal</button>
       </div>
 
@@ -37,11 +37,11 @@
         <div class="form-grid-2">
           <div class="field">
             <label for="login-school-code">School Code</label>
-            <input type="text" id="login-school-code" value="AL-HILAL" required />
+            <input type="text" id="login-school-code" placeholder="e.g. AMANAH" required />
           </div>
           <div class="field">
             <label for="login-identifier">Email / Staff ID / Name</label>
-            <input type="text" id="login-identifier" placeholder="admin@alhilal.edu.ng or TCH-001" required />
+            <input type="text" id="login-identifier" placeholder="admin@school.edu.ng or STAFF-ID" required />
           </div>
         </div>
         <div class="field">
@@ -55,11 +55,11 @@
         <div class="form-grid-2">
           <div class="field">
             <label for="student-school-code">School Code</label>
-            <input type="text" id="student-school-code" value="AL-HILAL" required />
+            <input type="text" id="student-school-code" placeholder="e.g. AMANAH" required />
           </div>
           <div class="field">
             <label for="student-adm-no">Admission Number</label>
-            <input type="text" id="student-adm-no" placeholder="e.g. AHL/2026/001" required />
+            <input type="text" id="student-adm-no" placeholder="e.g. STD/2026/001" required />
           </div>
         </div>
         <div class="field">
@@ -76,15 +76,15 @@
     <header class="topbar no-print">
       <div class="topbar-left">
         <button type="button" id="sidebar-toggle" class="icon-btn" aria-label="Toggle Menu">☰</button>
-        <img id="top-school-logo" class="top-logo hidden" alt="Logo" />
+        <img id="top-school-logo" class="top-logo hidden" alt="School Logo" />
         <div>
-          <strong id="top-school-name">Al-Hilal Complete School Portal</strong>
+          <strong id="top-school-name">School Portal</strong>
           <div id="top-term-badge" class="sub-badge">2026/2027 • First Term</div>
         </div>
       </div>
 
       <div class="topbar-right">
-        <span id="subscription-pill" class="sub-pill gentle-pulse">$300/yr • ACTIVE</span>
+        <span id="subscription-pill" class="sub-pill gentle-pulse">₦300,000/yr • ACTIVE</span>
         <div class="user-chip">
           <span id="current-user-name">User</span>
           <small id="current-user-role" class="role-tag">ROLE</small>
@@ -99,13 +99,27 @@
       </aside>
 
       <main id="main-content" class="main-content rise-in">
+        <!-- Subscription Reminder & Self-Service Renewal Banner (populated by JS) -->
+        <section id="subscription-alert-banner" class="subscription-banner hidden" aria-live="polite">
+          <div class="subscription-banner-copy">
+            <strong id="subscription-banner-title">Subscription Notice</strong>
+            <p id="subscription-banner-text" class="muted"></p>
+          </div>
+          <div class="subscription-banner-actions">
+            <button type="button" id="banner-renew-btn" class="btn btn-primary btn-sm">Subscribe / Renew (₦300,000/yr)</button>
+          </div>
+        </section>
+
+        <!-- Super Admin / Owner Provisioning, Branding & Subscription Panel (populated/toggled by JS) -->
+        <section id="owner-console-panel" class="owner-panel hidden" aria-label="Super Admin Owner Controls"></section>
+
         <section id="kpi-strip" class="kpi-grid stagger-list"></section>
         <div id="section-outlet" class="section-outlet"></div>
       </main>
     </div>
   </div>
 
-  <!-- REPORT CARD / RECEIPT / REMINDER / CSV MODAL -->
+  <!-- REPORT CARD / RECEIPT / REMINDER / RENEWAL / CSV MODAL -->
   <div id="modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div id="modal-card" class="modal-card pop-scale">
       <div class="modal-header no-print">

@@ -1,10 +1,17 @@
 import { apiRequest } from "./api.js";
-import { clearSession, loadSession, loginStaff, loginStudentParent } from "./auth.js";
+import {
+  clearSession,
+  loadSession,
+  loginStaff,
+  loginStudentParent,
+  updateSessionSchool,
+} from "./auth.js";
 
 const state = {
   session: null,
   activeTab: "overview",
   school: null,
+  ownerSchools: [],
   classes: [],
   subjects: [],
   students: [],
@@ -102,10 +109,26 @@ function animateCounters() {
   });
 }
 
+function formatSchoolPrice(school = {}) {
+  return school.billing_currency === "NGN"
+    ? `₦${Number(school.annual_price_ngn || 300000).toLocaleString()}/yr`
+    : `$${Number(school.annual_price_usd || 300).toLocaleString()}/yr`;
+}
+
+function getDaysRemaining(school = {}) {
+  if (typeof school.days_remaining === "number") return school.days_remaining;
+  if (!school.license_expires_at) return null;
+  const exp = new Date(school.license_expires_at);
+  if (Number.isNaN(exp.getTime())) return null;
+  return Math.ceil((exp.getTime() - Date.now()) / (1000 * 60 * 60 * 24));
+}
+
 // --- Auth & Chrome ---
 async function hydratePublicSchool(code = "AL-HILAL") {
+  const cleanCode = (code || "").trim();
+  if (!cleanCode) return;
   try {
-    const info = await apiRequest(`/schools/public/${encodeURIComponent(code)}`, { auth: false });
+    const info = await apiRequest(`/schools/public/${encodeURIComponent(cleanCode)}`, { auth: false });
     document.getElementById("auth-school-name").textContent = info.name || "Al-Hilal Complete School Portal";
     document.getElementById("auth-school-motto").textContent =
       info.motto || "Multi-School Academic, CBT, Bursar, VP & Operations Platform";
@@ -124,6 +147,60 @@ async function hydratePublicSchool(code = "AL-HILAL") {
   }
 }
 
+function renderSubscriptionAlertBanner() {
+  const banner = document.getElementById("subscription-alert-banner");
+  if (!banner) return;
+
+  const school = state.school || state.session?.school || {};
+  const isStaffAdmin = state.session?.mode === "staff" && state.session?.user?.role === "admin";
+  const isOwner = Boolean(state.session?.user?.is_super_admin);
+
+  if (!isStaffAdmin || isOwner) {
+    banner.classList.add("hidden");
+    banner.innerHTML = "";
+    return;
+  }
+
+  const status = (school.license_status || "ACTIVE").toUpperCase();
+  const daysLeft = getDaysRemaining(school);
+  const isExpired = status === "EXPIRED" || (daysLeft !== null && daysLeft <= 0);
+  const isExpiringSoon =
+    Boolean(school.show_expiry_warning) ||
+    status === "EXPIRING_SOON" ||
+    (daysLeft !== null && daysLeft > 0 && daysLeft <= 30);
+
+  if (!isExpired && !isExpiringSoon) {
+    banner.classList.add("hidden");
+    banner.innerHTML = "";
+    return;
+  }
+
+  const priceLabel = formatSchoolPrice(school);
+  const heading = isExpired
+    ? "School License Expired — Self-Service Renewal Required"
+    : `Subscription Expiring Soon (${daysLeft} day${daysLeft === 1 ? "" : "s"} left)`;
+  const detail = isExpired
+    ? `Your annual license (${priceLabel}) has expired. Renew now to restore uninterrupted staff & student access.`
+    : `Renew your annual license (${priceLabel}) early so there is zero interruption to CBT exams, Bursar, and Report Cards.`;
+
+  banner.className = `subscription-banner ${isExpired ? "expired" : ""}`;
+  banner.innerHTML = `
+    <div class="subscription-banner-copy">
+      <strong>${heading}</strong>
+      <p>${detail}</p>
+    </div>
+    <div class="subscription-banner-actions">
+      <button type="button" id="banner-renew-now-btn" class="btn btn-sm btn-primary">Renew Subscription Now</button>
+    </div>
+  `;
+
+  document.getElementById("banner-renew-now-btn")?.addEventListener("click", async () => {
+    state.activeTab = "school_sub";
+    renderNav();
+    await renderActiveSection();
+  });
+}
+
 function updateTopbarAndSubscription() {
   const school = state.school || state.session?.school || {};
   document.getElementById("top-school-name").textContent = school.name || "Al-Hilal Complete School Portal";
@@ -138,20 +215,31 @@ function updateTopbarAndSubscription() {
     topLogo.classList.add("hidden");
   }
 
-  const priceLabel =
-    school.billing_currency === "NGN"
-      ? `₦${Number(school.annual_price_ngn || 300000).toLocaleString()}/yr`
-      : `$${Number(school.annual_price_usd || 300).toLocaleString()}/yr`;
-  document.getElementById("subscription-pill").textContent =
-    `${priceLabel} • ${school.license_status || "ACTIVE"}`;
+  const subPill = document.getElementById("subscription-pill");
+  const status = (school.license_status || "ACTIVE").toUpperCase();
+  const daysLeft = getDaysRemaining(school);
+  const priceLabel = formatSchoolPrice(school);
+  const daysTag = daysLeft !== null ? ` (${Math.max(daysLeft, 0)}d)` : "";
+
+  subPill.textContent = `${priceLabel} • ${status}${daysTag}`;
+  subPill.classList.remove("warn", "expired");
+  if (status === "EXPIRED" || (daysLeft !== null && daysLeft <= 0)) {
+    subPill.classList.add("expired");
+  } else if (school.show_expiry_warning || status === "EXPIRING_SOON" || (daysLeft !== null && daysLeft <= 30)) {
+    subPill.classList.add("warn");
+  }
 
   if (state.session?.mode === "staff") {
     document.getElementById("current-user-name").textContent = state.session.user.full_name;
-    document.getElementById("current-user-role").textContent = state.session.user.role;
+    document.getElementById("current-user-role").textContent = state.session.user.is_super_admin
+      ? "PLATFORM OWNER"
+      : state.session.user.role;
   } else if (state.session?.mode === "student_parent") {
     document.getElementById("current-user-name").textContent = state.session.student.full_name;
     document.getElementById("current-user-role").textContent = "Parent / Student";
   }
+
+  renderSubscriptionAlertBanner();
 }
 
 function navItemsForSession() {
@@ -162,7 +250,10 @@ function navItemsForSession() {
     ];
   }
   const role = state.session?.user?.role;
+  const isOwner = Boolean(state.session?.user?.is_super_admin);
+
   const all = [
+    ...(isOwner ? [{ id: "owner_console", label: "Owner Console (All Schools)", roles: ["admin"] }] : []),
     { id: "overview", label: "Dashboard Overview", roles: ["admin", "vp", "teacher", "bursar", "parent"] },
     { id: "admin_control", label: "Admin Command & Staff/PINs", roles: ["admin"] },
     { id: "students", label: "Students & Lifecycle", roles: ["admin", "vp", "bursar", "teacher"] },
@@ -172,7 +263,7 @@ function navItemsForSession() {
     { id: "academics", label: "Scores, Domains & Report Card", roles: ["admin", "vp", "teacher", "parent"] },
     { id: "bursar", label: "Bursar & Fee Reminders", roles: ["bursar", "admin", "vp"] },
     { id: "vp_conduct", label: "VP Discipline & Audit", roles: ["vp", "admin"] },
-    { id: "school_sub", label: "Branding & $300/yr License", roles: ["admin"] },
+    { id: "school_sub", label: "Branding & License Renewal", roles: ["admin"] },
   ];
   return all.filter((item) => item.roles.includes(role));
 }
@@ -207,11 +298,22 @@ async function loadPortalData() {
     state.cbtTests = await apiRequest(
       `/cbt/tests?class_id=${state.session.student.class_id || ""}&student_view=true`
     );
+    state.notices = await apiRequest("/notices");
     return;
   }
 
   const schools = await apiRequest("/schools");
-  state.school = schools[0] || state.session.school;
+  if (state.session?.user?.is_super_admin) {
+    state.ownerSchools = schools;
+    state.school =
+      schools.find((item) => item.id === state.session.school?.id) ||
+      schools[0] ||
+      state.session.school;
+  } else {
+    state.school = schools[0] || state.session.school;
+  }
+  updateSessionSchool(state.school);
+
   state.classes = await apiRequest("/classes");
   state.subjects = await apiRequest("/subjects");
   state.students = await apiRequest("/students");
@@ -249,6 +351,27 @@ function renderKpis() {
       <div class="kpi-card"><small>Admission No.</small><strong>${state.session.student.admission_number}</strong></div>
       <div class="kpi-card"><small>Class</small><strong>${state.session.student.class_name || "N/A"}</strong></div>
       <div class="kpi-card"><small>Open CBT Exams</small><strong data-counter="${state.cbtTests.length}">0</strong></div>
+    `;
+    animateCounters();
+    return;
+  }
+
+  if (state.session?.user?.is_super_admin && state.activeTab === "owner_console") {
+    const totalSchools = state.ownerSchools.length;
+    const activeLicenses = state.ownerSchools.filter((s) => s.license_status === "ACTIVE").length;
+    const expiringSoon = state.ownerSchools.filter(
+      (s) => s.show_expiry_warning || s.license_status === "EXPIRING_SOON"
+    ).length;
+    const totalNgnArr = state.ownerSchools.reduce(
+      (sum, s) => sum + Number(s.annual_price_ngn || 0),
+      0
+    );
+
+    strip.innerHTML = `
+      <div class="kpi-card"><small>Provisioned Schools</small><strong data-counter="${totalSchools}">0</strong></div>
+      <div class="kpi-card"><small>Active Licenses</small><strong data-counter="${activeLicenses}">0</strong></div>
+      <div class="kpi-card"><small>Expiring Soon</small><strong data-counter="${expiringSoon}">0</strong></div>
+      <div class="kpi-card"><small>Annual License Book (₦)</small><strong data-counter="${Math.round(totalNgnArr)}" data-prefix="₦">₦0</strong></div>
     `;
     animateCounters();
     return;
@@ -411,6 +534,199 @@ async function openReportCardModal(studentId) {
   });
 }
 
+// --- Super Admin / Owner Console ---
+function renderOwnerConsoleSection(outlet) {
+  const ownerPanel = document.getElementById("owner-console-panel");
+  if (ownerPanel) {
+    ownerPanel.classList.add("hidden");
+    ownerPanel.innerHTML = "";
+  }
+
+  const rows = state.ownerSchools
+    .map((sc) => {
+      const daysLeft = getDaysRemaining(sc);
+      const status = (sc.license_status || "ACTIVE").toUpperCase();
+      const pillClass =
+        status === "EXPIRED" || (daysLeft !== null && daysLeft <= 0)
+          ? "status-inactive"
+          : sc.show_expiry_warning || status === "EXPIRING_SOON"
+          ? "status-expiring"
+          : "status-active";
+
+      return `
+        <tr>
+          <td>
+            <div style="display:flex;align-items:center;gap:0.55rem;">
+              ${sc.logo_data ? `<img src="${sc.logo_data}" alt="logo" class="owner-mini-logo" />` : ""}
+              <div>
+                <strong>${sc.name}</strong><br />
+                <small class="muted">${sc.code} • ${sc.current_session} (${sc.current_term})</small>
+              </div>
+            </div>
+          </td>
+          <td>${formatSchoolPrice(sc)}</td>
+          <td>
+            <span class="status-pill ${pillClass}">${status}</span>
+            ${daysLeft !== null ? `<div class="muted">${Math.max(daysLeft, 0)} days left</div>` : ""}
+          </td>
+          <td>
+            <button type="button" class="btn btn-sm btn-secondary" data-owner-renew="${sc.id}" data-days="365">+365d Renew</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-owner-brand="${sc.id}">Edit Branding</button>
+          </td>
+        </tr>
+      `;
+    })
+    .join("");
+
+  outlet.innerHTML = `
+    <div class="owner-panel rise-in">
+      <div class="owner-toolbar">
+        <div>
+          <h2 style="margin:0;">Platform Owner Console — Multi-School Provisioning &amp; Licensing</h2>
+          <p class="muted" style="margin:0.2rem 0 0;">Create new schools with custom logos, school codes, admin PINs, and NGN or USD annual pricing.</p>
+        </div>
+        <span class="status-pill status-active">SUPER ADMIN</span>
+      </div>
+
+      <form id="owner-create-school-form" class="form-grid-3">
+        <div class="field"><label>School Code</label><input type="text" id="ow-code" placeholder="AL-NOOR" required /></div>
+        <div class="field"><label>School Name</label><input type="text" id="ow-name" placeholder="Al-Noor International Academy" required /></div>
+        <div class="field"><label>Motto</label><input type="text" id="ow-motto" placeholder="Knowledge & Character" /></div>
+        <div class="field"><label>Address</label><input type="text" id="ow-addr" placeholder="Zaria, Kaduna State" /></div>
+        <div class="field"><label>Phone</label><input type="text" id="ow-phone" placeholder="080..." /></div>
+        <div class="field"><label>Email</label><input type="email" id="ow-email" placeholder="info@school.edu.ng" /></div>
+        <div class="field">
+          <label>Billing Currency</label>
+          <select id="ow-curr">
+            <option value="NGN">NGN (₦)</option>
+            <option value="USD">USD ($)</option>
+          </select>
+        </div>
+        <div class="field"><label>Annual Price (NGN ₦)</label><input type="number" id="ow-ngn" value="300000" min="0" /></div>
+        <div class="field"><label>Annual Price (USD $)</label><input type="number" id="ow-usd" value="300" min="0" /></div>
+        <div class="field"><label>Initial License Days</label><input type="number" id="ow-days" value="365" min="1" /></div>
+        <div class="field"><label>School Admin Full Name</label><input type="text" id="ow-admin-name" value="School Principal / Admin" required /></div>
+        <div class="field"><label>School Admin Login PIN</label><input type="text" id="ow-admin-pin" value="1234" required /></div>
+        <div class="field"><label>School Logo (Optional)</label><input type="file" id="ow-logo" accept="image/*" /></div>
+        <div class="field"><label>&nbsp;</label><button type="submit" class="btn btn-primary">Provision School</button></div>
+      </form>
+    </div>
+
+    <div class="panel-card rise-in">
+      <div class="panel-header"><h3>All Provisioned Schools (${state.ownerSchools.length})</h3></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>School</th><th>Annual Plan</th><th>License Status</th><th>Owner Controls</th></tr></thead>
+          <tbody>${rows || `<tr><td colspan="4">No schools provisioned yet.</td></tr>`}</tbody>
+        </table>
+      </div>
+    </div>
+  `;
+
+  document.getElementById("owner-create-school-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      const logoData = await readImageAsDataUrl(document.getElementById("ow-logo"));
+      await apiRequest("/schools", {
+        method: "POST",
+        body: {
+          code: document.getElementById("ow-code").value.trim().toUpperCase(),
+          name: document.getElementById("ow-name").value.trim(),
+          motto: document.getElementById("ow-motto").value.trim() || null,
+          address: document.getElementById("ow-addr").value.trim() || null,
+          phone: document.getElementById("ow-phone").value.trim() || null,
+          email: document.getElementById("ow-email").value.trim() || null,
+          billing_currency: document.getElementById("ow-curr").value,
+          annual_price_ngn: Number(document.getElementById("ow-ngn").value || 300000),
+          annual_price_usd: Number(document.getElementById("ow-usd").value || 300),
+          license_days: Number(document.getElementById("ow-days").value || 365),
+          admin_full_name: document.getElementById("ow-admin-name").value.trim(),
+          admin_pin: document.getElementById("ow-admin-pin").value.trim(),
+          logo_data: logoData,
+        },
+      });
+      showToast("New school provisioned and ready for login.");
+      await loadPortalData();
+      renderOwnerConsoleSection(outlet);
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+
+  outlet.querySelectorAll("[data-owner-renew]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const schoolId = Number(btn.getAttribute("data-owner-renew"));
+      const targetSchool = state.ownerSchools.find((item) => item.id === schoolId);
+      try {
+        await apiRequest(`/schools/${schoolId}/subscription`, {
+          method: "POST",
+          body: {
+            add_days: 365,
+            payment_amount:
+              targetSchool?.billing_currency === "NGN"
+                ? Number(targetSchool.annual_price_ngn || 300000)
+                : Number(targetSchool?.annual_price_usd || 300),
+          },
+        });
+        showToast("School license extended by 365 days.");
+        await loadPortalData();
+        updateTopbarAndSubscription();
+        renderOwnerConsoleSection(outlet);
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+  });
+
+  outlet.querySelectorAll("[data-owner-brand]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const schoolId = Number(btn.getAttribute("data-owner-brand"));
+      const sc = state.ownerSchools.find((item) => item.id === schoolId);
+      if (!sc) return;
+
+      openModal({
+        title: `Edit School Branding — ${sc.name}`,
+        html: `
+          <form id="owner-edit-brand-form" class="form-grid-2">
+            <div class="field"><label>School Name</label><input type="text" id="ob-name" value="${sc.name || ""}" required /></div>
+            <div class="field"><label>Motto</label><input type="text" id="ob-motto" value="${sc.motto || ""}" /></div>
+            <div class="field"><label>Address</label><input type="text" id="ob-addr" value="${sc.address || ""}" /></div>
+            <div class="field"><label>Phone</label><input type="text" id="ob-phone" value="${sc.phone || ""}" /></div>
+            <div class="field"><label>Session</label><input type="text" id="ob-sess" value="${sc.current_session || "2026/2027"}" /></div>
+            <div class="field"><label>Term</label><input type="text" id="ob-term" value="${sc.current_term || "First Term"}" /></div>
+            <div class="field" style="grid-column:1 / -1;"><label>Replace School Logo</label><input type="file" id="ob-logo" accept="image/*" /></div>
+            <div class="field" style="grid-column:1 / -1;"><button type="submit" class="btn btn-primary btn-block">Save School Branding</button></div>
+          </form>
+        `,
+      });
+
+      document.getElementById("owner-edit-brand-form").addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        try {
+          const logoData = await readImageAsDataUrl(document.getElementById("ob-logo"));
+          const body = {
+            name: document.getElementById("ob-name").value.trim(),
+            motto: document.getElementById("ob-motto").value.trim(),
+            address: document.getElementById("ob-addr").value.trim(),
+            phone: document.getElementById("ob-phone").value.trim(),
+            current_session: document.getElementById("ob-sess").value.trim(),
+            current_term: document.getElementById("ob-term").value.trim(),
+          };
+          if (logoData) body.logo_data = logoData;
+          await apiRequest(`/schools/${schoolId}/branding`, { method: "PUT", body });
+          closeModal();
+          showToast("School branding updated.");
+          await loadPortalData();
+          updateTopbarAndSubscription();
+          renderOwnerConsoleSection(outlet);
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      });
+    });
+  });
+}
+
 // --- Section Renderers ---
 async function renderActiveSection() {
   renderKpis();
@@ -422,6 +738,9 @@ async function renderActiveSection() {
   }
 
   switch (state.activeTab) {
+    case "owner_console":
+      renderOwnerConsoleSection(outlet);
+      break;
     case "admin_control":
       renderAdminControlSection(outlet);
       break;
@@ -1340,12 +1659,17 @@ function renderVpConductSection(outlet) {
 
 function renderSchoolSubSection(outlet) {
   const s = state.school || {};
+  const defaultRenewAmt =
+    s.billing_currency === "NGN" ? Number(s.annual_price_ngn || 300000) : Number(s.annual_price_usd || 300);
+
   outlet.innerHTML = `
     <div class="panel-card rise-in">
       <div class="panel-header"><h3>Self-Service School Branding, Logo &amp; Term Settings</h3></div>
       <form id="branding-form" class="form-grid-2">
         <div class="field"><label>School Name</label><input type="text" id="br-name" value="${s.name || ""}" /></div>
         <div class="field"><label>Motto</label><input type="text" id="br-motto" value="${s.motto || ""}" /></div>
+        <div class="field"><label>Address</label><input type="text" id="br-addr" value="${s.address || ""}" /></div>
+        <div class="field"><label>Phone</label><input type="text" id="br-phone" value="${s.phone || ""}" /></div>
         <div class="field"><label>Session</label><input type="text" id="br-sess" value="${s.current_session || "2026/2027"}" /></div>
         <div class="field"><label>Term</label><input type="text" id="br-term" value="${s.current_term || "First Term"}" /></div>
         <div class="field"><label>Resumption Date</label><input type="text" id="br-res" value="${s.resumption_date || ""}" /></div>
@@ -1355,16 +1679,25 @@ function renderSchoolSubSection(outlet) {
     </div>
 
     <div class="panel-card rise-in">
-      <div class="panel-header"><h3>Subscription &amp; License ($300/yr Benchmark / Custom NGN or USD)</h3></div>
+      <div class="panel-header"><h3>Subscription &amp; License Renewal (${formatSchoolPrice(s)})</h3></div>
       <p class="muted">
         Current Plan: <strong>${s.subscription_plan || "Annual Pro"}</strong> •
-        Benchmark Annual Fee: <strong>$${Number(s.annual_price_usd || 300).toLocaleString()} / ₦${Number(s.annual_price_ngn || 300000).toLocaleString()}</strong> •
+        Configured Annual Rate: <strong>${formatSchoolPrice(s)}</strong> •
         Status: <strong>${s.license_status || "ACTIVE"}</strong>
+        ${s.license_expires_at ? ` • Expires: <strong>${new Date(s.license_expires_at).toLocaleDateString()}</strong>` : ""}
       </p>
       <form id="sub-renew-form" class="form-grid-3">
-        <div class="field"><label>Add Days</label><input type="number" id="sub-days" value="365" min="30" /></div>
-        <div class="field"><label>Payment Amount</label><input type="number" id="sub-amt" value="${s.billing_currency === "NGN" ? s.annual_price_ngn || 300000 : s.annual_price_usd || 300}" /></div>
-        <div class="field"><label>&nbsp;</label><button type="submit" class="btn btn-secondary">Renew Subscription</button></div>
+        <div class="field">
+          <label>Renewal Period</label>
+          <select id="sub-days">
+            <option value="365">1 Year (365 Days)</option>
+            <option value="730">2 Years (730 Days)</option>
+            <option value="120">1 Term (120 Days)</option>
+          </select>
+        </div>
+        <div class="field"><label>Payment Amount (${s.billing_currency || "NGN"})</label><input type="number" id="sub-amt" value="${defaultRenewAmt}" required /></div>
+        <div class="field"><label>Payment Reference / Teller</label><input type="text" id="sub-ref" placeholder="TRF-2026-..." /></div>
+        <div class="field"><label>&nbsp;</label><button type="submit" class="btn btn-primary">Complete Self-Service Renewal</button></div>
       </form>
     </div>
   `;
@@ -1376,6 +1709,8 @@ function renderSchoolSubSection(outlet) {
       const body = {
         name: document.getElementById("br-name").value,
         motto: document.getElementById("br-motto").value,
+        address: document.getElementById("br-addr").value,
+        phone: document.getElementById("br-phone").value,
         current_session: document.getElementById("br-sess").value,
         current_term: document.getElementById("br-term").value,
         resumption_date: document.getElementById("br-res").value,
@@ -1399,9 +1734,10 @@ function renderSchoolSubSection(outlet) {
         body: {
           add_days: Number(document.getElementById("sub-days").value),
           payment_amount: Number(document.getElementById("sub-amt").value),
+          payment_reference: document.getElementById("sub-ref").value || null,
         },
       });
-      showToast("Subscription renewed.");
+      showToast("Subscription renewed and license extended.");
       await loadPortalData();
       updateTopbarAndSubscription();
       renderSchoolSubSection(outlet);
@@ -1500,6 +1836,9 @@ async function renderStudentParentSection(outlet) {
 async function enterPortal() {
   document.getElementById("auth-view").classList.add("hidden");
   document.getElementById("portal-shell").classList.remove("hidden");
+  if (state.session?.user?.is_super_admin) {
+    state.activeTab = "owner_console";
+  }
   updateTopbarAndSubscription();
   renderNav();
   await loadPortalData();
@@ -1511,6 +1850,11 @@ async function enterPortal() {
 document.addEventListener("DOMContentLoaded", async () => {
   await hydratePublicSchool("AL-HILAL");
 
+  const staffCodeInput = document.getElementById("login-school-code");
+  const studentCodeInput = document.getElementById("student-school-code");
+  staffCodeInput?.addEventListener("blur", () => hydratePublicSchool(staffCodeInput.value));
+  studentCodeInput?.addEventListener("blur", () => hydratePublicSchool(studentCodeInput.value));
+
   document.querySelectorAll(".tab-pill").forEach((tab) => {
     tab.addEventListener("click", () => {
       document.querySelectorAll(".tab-pill").forEach((t) => t.classList.remove("active"));
@@ -1520,8 +1864,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       document.getElementById("student-login-form").classList.toggle("hidden", mode !== "student");
     });
   });
-
-  document.getElementById("staff-login-form").addEventListener("submit", async (e) => {
+document.getElementById("staff-login-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     try {
       state.session = await loginStaff({
@@ -1554,6 +1897,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("logout-btn").addEventListener("click", () => {
     clearSession();
     state.session = null;
+    state.activeTab = "overview";
     document.getElementById("portal-shell").classList.add("hidden");
     document.getElementById("auth-view").classList.remove("hidden");
   });

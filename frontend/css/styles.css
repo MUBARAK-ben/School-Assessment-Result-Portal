@@ -8,6 +8,8 @@
   --primary-hover: #166534;
   --primary-soft: #dcfce7;
   --danger: #dc2626;
+  --warning-bg: #fef3c7;
+  --warning-text: #92400e;
   --border: #e2e8f0;
   --radius: 14px;
   --shadow: 0 10px 30px -12px rgba(15, 23, 42, 0.12);
@@ -259,6 +261,16 @@ body {
   font-weight: 700;
 }
 
+.sub-pill.warn {
+  background: var(--warning-bg);
+  color: var(--warning-text);
+}
+
+.sub-pill.expired {
+  background: #fee2e2;
+  color: var(--danger);
+}
+
 .user-chip {
   display: flex;
   align-items: center;
@@ -323,6 +335,73 @@ body {
   max-width: 1360px;
   width: 100%;
   margin: 0 auto;
+}
+
+/* Subscription Reminder & Self-Service Renewal Banner */
+.subscription-banner {
+  background: var(--warning-bg);
+  border: 1px solid #f59e0b;
+  color: var(--warning-text);
+  border-radius: var(--radius);
+  padding: 1rem 1.25rem;
+  margin-bottom: 1.25rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.subscription-banner.expired {
+  background: #fef2f2;
+  border-color: #ef4444;
+  color: #991b1b;
+}
+
+.subscription-banner-copy strong {
+  display: block;
+  font-size: 0.98rem;
+}
+
+.subscription-banner-copy p {
+  margin: 0.2rem 0 0;
+  color: inherit;
+  opacity: 0.92;
+}
+
+.subscription-banner-actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+/* Super Admin / Owner Panel */
+.owner-panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1.35rem;
+  box-shadow: var(--shadow);
+  margin-bottom: 1.25rem;
+}
+
+.owner-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+}
+
+.owner-mini-logo {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: #fff;
+  padding: 2px;
 }
 
 .kpi-grid {
@@ -412,6 +491,11 @@ th {
 .status-active {
   background: #dcfce7;
   color: #166534;
+}
+
+.status-expiring {
+  background: var(--warning-bg);
+  color: var(--warning-text);
 }
 
 .status-inactive {

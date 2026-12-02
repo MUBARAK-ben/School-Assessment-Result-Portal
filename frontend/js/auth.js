@@ -18,6 +18,20 @@ export function loadSession() {
   }
 }
 
+export function updateSessionSchool(updatedSchool) {
+  const current = loadSession();
+  if (!current || !updatedSchool) return null;
+  const next = {
+    ...current,
+    school: {
+      ...(current.school || {}),
+      ...updatedSchool,
+    },
+  };
+  saveSession(next);
+  return next;
+}
+
 export function clearSession() {
   sessionStorage.removeItem(SESSION_STORAGE_KEY);
   setToken("");

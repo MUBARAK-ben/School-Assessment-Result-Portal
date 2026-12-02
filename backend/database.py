@@ -183,6 +183,5 @@ def init_db(hash_secret_fn):
                 )
             )
         db.commit()
-            db.commit()
     finally:
         db.close()

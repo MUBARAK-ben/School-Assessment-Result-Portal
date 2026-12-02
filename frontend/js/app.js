@@ -252,18 +252,23 @@ function navItemsForSession() {
   const role = state.session?.user?.role;
   const isOwner = Boolean(state.session?.user?.is_super_admin);
 
+  const role = state.session?.user?.role;
+  const isOwner = Boolean(state.session?.user?.is_super_admin || role === "super_admin");
+
   const all = [
-    ...(isOwner ? [{ id: "owner_console", label: "Owner Console (All Schools)", roles: ["admin"] }] : []),
-    { id: "overview", label: "Dashboard Overview", roles: ["admin", "vp", "teacher", "bursar", "parent"] },
-    { id: "admin_control", label: "Admin Command & Staff/PINs", roles: ["admin"] },
-    { id: "students", label: "Students & Lifecycle", roles: ["admin", "vp", "bursar", "teacher"] },
-    { id: "gate_classroom", label: "Gate & Classroom Tracking", roles: ["admin", "vp", "teacher", "bursar"] },
-    { id: "timetable_notes", label: "Timetable & Lesson Notes", roles: ["admin", "vp", "teacher"] },
-    { id: "cbt", label: "CBT Exams & Lock Control", roles: ["admin", "vp", "teacher"] },
-    { id: "academics", label: "Scores, Domains & Report Card", roles: ["admin", "vp", "teacher", "parent"] },
-    { id: "bursar", label: "Bursar & Fee Reminders", roles: ["bursar", "admin", "vp"] },
-    { id: "vp_conduct", label: "VP Discipline & Audit", roles: ["vp", "admin"] },
-    { id: "school_sub", label: "Branding & License Renewal", roles: ["admin"] },
+    ...(isOwner
+      ? [{ id: "owner_console", label: "Owner Console (All Schools)", roles: ["super_admin", "admin"] }]
+      : []),
+    { id: "overview", label: "Dashboard Overview", roles: ["super_admin", "admin", "vp", "teacher", "bursar", "parent"] },
+    { id: "admin_control", label: "Admin Command & Staff/PINs", roles: ["super_admin", "admin"] },
+    { id: "students", label: "Students & Lifecycle", roles: ["super_admin", "admin", "vp", "bursar", "teacher"] },
+    { id: "gate_classroom", label: "Gate & Classroom Tracking", roles: ["super_admin", "admin", "vp", "teacher"] },
+    { id: "timetable_notes", label: "Timetable & Lesson Notes", roles: ["super_admin", "admin", "vp", "teacher"] },
+    { id: "cbt", label: "CBT Exams & Lock Control", roles: ["super_admin", "admin", "vp", "teacher"] },
+    { id: "academics", label: "Scores, Domains & Report Card", roles: ["super_admin", "admin", "vp", "teacher", "parent"] },
+    { id: "bursar", label: "Bursar & Fee Reminders", roles: ["super_admin", "bursar", "admin", "vp"] },
+    { id: "vp_conduct", label: "VP Discipline & Audit", roles: ["super_admin", "vp", "admin"] },
+    { id: "school_sub", label: "Branding & License Renewal", roles: ["super_admin", "admin"] },
   ];
   return all.filter((item) => item.roles.includes(role));
 }
@@ -1836,7 +1841,7 @@ async function renderStudentParentSection(outlet) {
 async function enterPortal() {
   document.getElementById("auth-view").classList.add("hidden");
   document.getElementById("portal-shell").classList.remove("hidden");
-  if (state.session?.user?.is_super_admin) {
+  if (state.session?.user?.is_super_admin || state.session?.user?.role === "super_admin") {
     state.activeTab = "owner_console";
   }
   updateTopbarAndSubscription();

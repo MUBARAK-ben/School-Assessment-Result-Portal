@@ -163,7 +163,7 @@ def init_db(hash_secret_fn):
                     Subject(school_id=school.id, class_id=primary1.id, name="English Language", code="PRE101", teacher_id=teacher_user.id),
                 ]
             )
-            target_school = existing_school or locals().get("school")
+           target_school = db.query(School).first()
         existing_super_admin = (
             db.query(User)
             .filter(User.role == "super_admin", User.is_deleted.is_(False))

@@ -1762,12 +1762,13 @@ async function renderStudentParentSection(outlet) {
   const testsHtml = (state.cbtTests || [])
     .map(
       (t) => `
-      <div class="panel-card" style="margin-bottom:0.85rem;">
-        <div class="panel-header">
-          <div><strong>${t.title}</strong> <span class="muted">(${t.duration_minutes} mins • ${t.question_count} questions)</span></div>
-          <button type="button" class="btn btn-sm btn-primary" data-take-cbt="${t.id}">Start CBT Exam</button>
+        <div class="panel-card" style="margin-bottom:0.85rem;">
+          <div class="panel-header">
+            <div><strong>${t.title}</strong> <span class="muted">(${t.duration_minutes} mins · ${t.question_count} questions)</span></div>
+            <button type="button" class="btn btn-sm btn-primary" data-take-cbt="${t.id}">Start CBT Exam</button>
+          </div>
         </div>
-      </div>`
+      `
     )
     .join("");
 
@@ -1777,12 +1778,12 @@ async function renderStudentParentSection(outlet) {
         <h3>Official Student Report Card</h3>
         <button type="button" id="stu-open-rc" class="btn btn-primary">View / Print / Export CSV</button>
       </div>
-      <p class="muted">Student: <strong>${st.full_name}</strong> • Admission No: <strong>${st.admission_number}</strong></p>
+      <p class="muted">Student: <strong>${st.full_name}</strong> · Admission No: <strong>${st.admission_number}</strong></p>
     </div>
 
     <div class="panel-card rise-in">
       <div class="panel-header"><h3>Available Active &amp; Unlocked CBT Exams</h3></div>
-      ${testsHtml || `<p class="muted">No active, unlocked CBT exam available for your class right now.</p>`}
+      ${testsHtml || "<p class=\"muted\">No active, unlocked CBT exam available for your class right now.</p>"}
     </div>
   `;
 
@@ -1791,49 +1792,123 @@ async function renderStudentParentSection(outlet) {
   outlet.querySelectorAll("[data-take-cbt]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const testId = Number(btn.getAttribute("data-take-cbt"));
-      const test = state.cbtTests.find((item) => item.id === testId);
-      if (!test) return;
+      const testItem = (state.cbtTests || []).find((item) => item.id === testId);
+      if (!testItem) return;
 
-      const qHtml = (test.questions || [])
-        .map(
-          (q, idx) => `
-          <div class="panel-card" style="margin-bottom:0.75rem;">
-            <p><strong>Q${idx + 1}.</strong> ${q.question_text} <small class="muted">(${q.marks} mk)</small></p>
-            ${["A", "B", "C", "D"]
-              .map(
-                (opt) => `
-              <label style="display:block;margin:4px 0;">
-                <input type="radio" name="cbt_q_${q.id}" value="${opt}" /> ${opt}. ${q["option_" + opt.toLowerCase()]}
-              </label>`
-              )
-              .join("")}
-          </div>`
-        )
-        .join("");
+      const schoolCode = state.session?.school?.code || state.school?.code || "";
+      const schoolId =
+        state.session?.student?.school_id || state.session?.school?.id || state.school?.id || null;
 
       openModal({
-        title: `CBT Exam — ${test.title}`,
+        title: `CBT PIN Verification — ${testItem.title}`,
         html: `
-          <form id="student-cbt-submit-form">
-            ${qHtml || "<p>No questions found.</p>"}
-            <button type="submit" class="btn btn-primary btn-block">Submit CBT Exam</button>
+          <form id="student-cbt-pin-form">
+            <div class="form-group" style="margin-bottom:0.75rem;">
+              <label for="cbt-verify-adm">Admission Number</label>
+              <input
+                id="cbt-verify-adm"
+                name="admission_number"
+                type="text"
+                class="form-control"
+                value="${st.admission_number || ""}"
+                required
+              />
+            </div>
+            <div class="form-group" style="margin-bottom:0.75rem;">
+              <label for="cbt-verify-pin">CBT PIN</label>
+              <input
+                id="cbt-verify-pin"
+                name="cbt_pin"
+                type="password"
+                class="form-control"
+                placeholder="Enter CBT PIN"
+                required
+              />
+            </div>
+            <button type="submit" class="btn btn-primary btn-block">Verify PIN &amp; Start Exam</button>
           </form>
         `,
       });
 
-      document.getElementById("student-cbt-submit-form").addEventListener("submit", async (ev) => {
+      const pinForm = document.getElementById("student-cbt-pin-form");
+      if (!pinForm) return;
+
+      pinForm.addEventListener("submit", async (ev) => {
         ev.preventDefault();
-        const answers = (test.questions || []).map((q) => {
-          const checked = document.querySelector(`input[name="cbt_q_${q.id}"]:checked`);
-          return { question_id: q.id, selected_option: checked ? checked.value : null };
-        });
+        const admissionNumber = document.getElementById("cbt-verify-adm").value.trim();
+        const cbtPin = document.getElementById("cbt-verify-pin").value.trim();
+
         try {
-          const res = await apiRequest(`/cbt/tests/${test.id}/submit`, {
+          const verifiedData = await apiRequest("/cbt/verify-pin", {
             method: "POST",
-            body: { student_id: st.id, answers },
+            auth: false,
+            body: {
+              school_code: schoolCode || null,
+              school_id: schoolId,
+              admission_number: admissionNumber,
+              cbt_pin: cbtPin,
+              test_id: testId,
+            },
           });
-          closeModal();
-          showToast(`Submitted! Score: ${res.score_obtained} / ${res.total_marks} (${res.percentage}%)`);
+
+          const activeTest = verifiedData.test || testItem;
+          const questions = verifiedData.questions || testItem.questions || [];
+          const verifiedStudentId = verifiedData.student?.id || st.id;
+
+          const qHtml = questions
+            .map(
+              (q, idx) => `
+                <div class="panel-card" style="margin-bottom:0.75rem;">
+                  <p><strong>Q${idx + 1}.</strong> ${q.question_text} <small class="muted">(${q.marks} mk)</small></p>
+                  ${["A", "B", "C", "D"]
+                    .map(
+                      (opt) => `
+                        <label style="display:block;margin:4px 0;">
+                          <input type="radio" name="cbt_q_${q.id}" value="${opt}" /> ${opt}. ${q["option_" + opt.toLowerCase()]}
+                        </label>
+                      `
+                    )
+                    .join("")}
+                </div>
+              `
+            )
+            .join("");
+
+          openModal({
+            title: `CBT Exam — ${activeTest.title}`,
+            html: `
+              <form id="student-cbt-submit-form">
+                ${qHtml || "<p>No questions found.</p>"}
+                <button type="submit" class="btn btn-primary btn-block">Submit CBT Exam</button>
+              </form>
+            `,
+          });
+
+          document
+            .getElementById("student-cbt-submit-form")
+            .addEventListener("submit", async (submitEv) => {
+              submitEv.preventDefault();
+              const answers = questions.map((q) => {
+                const checked = document.querySelector(`input[name="cbt_q_${q.id}"]:checked`);
+                return {
+                  question_id: q.id,
+                  selected_option: checked ? checked.value : null,
+                };
+              });
+
+              try {
+                const res = await apiRequest(`/cbt/tests/${activeTest.id}/submit`, {
+                  method: "POST",
+                  body: { student_id: verifiedStudentId, answers },
+                });
+                closeModal();
+                showToast(
+                  `Submitted! Score: ${res.score_obtained} / ${res.total_marks} (${res.percentage}%)`
+                );
+              } catch (err) {
+                showToast(err.message, "error");
+              }
+            });
         } catch (err) {
           showToast(err.message, "error");
         }

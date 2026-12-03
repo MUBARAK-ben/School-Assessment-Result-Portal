@@ -49,6 +49,7 @@ from models import (
 )
 from schemas import (
     CbtAdminControlRequest,
+    CbtPinVerifyRequest,
     CbtQuestionCreateRequest,
     CbtSubmitRequest,
     CbtTestCreateRequest,
@@ -402,6 +403,8 @@ def student_portal_access(payload: StudentPortalLoginRequest, db: Session = Depe
     if student.result_pin and payload.result_pin:
         if student.result_pin.strip() != payload.result_pin.strip():
             raise HTTPException(status_code=401, detail="Invalid result PIN.")
+    if not student.result_pin_active:
+        raise HTTPException(status_code=403, detail="Result PIN is currently inactive.")
 
     token = create_access_token(
         {
@@ -973,6 +976,9 @@ def list_students(
             "parent_whatsapp": st.parent_whatsapp,
             "parent_email": st.parent_email,
             "result_pin": st.result_pin,
+            "result_pin_active": st.result_pin_active,
+            "cbt_pin": st.cbt_pin,
+            "cbt_pin_active": st.cbt_pin_active,
             "lifecycle_status": st.lifecycle_status,
             "status_reason": st.status_reason,
         }
@@ -1006,6 +1012,9 @@ def enroll_student(
         parent_whatsapp=payload.parent_whatsapp or payload.parent_phone,
         parent_email=payload.parent_email,
         result_pin=payload.result_pin or secrets.token_hex(3).upper(),
+        result_pin_active=payload.result_pin_active if payload.result_pin_active is not None else False,
+        cbt_pin=payload.cbt_pin,
+        cbt_pin_active=payload.cbt_pin_active if payload.cbt_pin_active is not None else False,
         lifecycle_status=payload.lifecycle_status.upper(),
     )
     db.add(st)
@@ -1027,7 +1036,65 @@ def enroll_student(
     db.commit()
     db.refresh(st)
     return {"id": st.id, "admission_number": st.admission_number, "full_name": st.full_name}
+@app.post("/api/students/{student_id}/pins/generate")
+def generate_student_pin(
+    student_id: int,
+    pin_type: str = "both",
+    activate: bool = True,
+    current_user: User = Depends(require_roles(["admin", "vp", "bursar"])),
+    db: Session = Depends(get_db),
+):
+    sid = target_school_id(current_user, db)
+    st = db.query(Student).filter(Student.id == student_id, Student.school_id == sid).first()
+    if not st:
+        raise HTTPException(status_code=404, detail="Student not found.")
 
+    kind = pin_type.strip().lower()
+    if kind in ("result", "both"):
+        st.result_pin = secrets.token_hex(3).upper()
+        st.result_pin_active = activate
+    if kind in ("cbt", "both"):
+        st.cbt_pin = secrets.token_hex(3).upper()
+        st.cbt_pin_active = activate
+
+    db.commit()
+    db.refresh(st)
+    return {
+        "id": st.id,
+        "result_pin": st.result_pin,
+        "result_pin_active": st.result_pin_active,
+        "cbt_pin": st.cbt_pin,
+        "cbt_pin_active": st.cbt_pin_active,
+    }
+
+
+@app.patch("/api/students/{student_id}/pins/status")
+def set_student_pin_status(
+    student_id: int,
+    result_pin_active: Optional[bool] = None,
+    cbt_pin_active: Optional[bool] = None,
+    current_user: User = Depends(require_roles(["admin", "vp", "bursar"])),
+    db: Session = Depends(get_db),
+):
+    sid = target_school_id(current_user, db)
+    st = db.query(Student).filter(Student.id == student_id, Student.school_id == sid).first()
+    if not st:
+        raise HTTPException(status_code=404, detail="Student not found.")
+
+    if result_pin_active is not None:
+        st.result_pin_active = result_pin_active
+    if cbt_pin_active is not None:
+        st.cbt_pin_active = cbt_pin_active
+
+    db.commit()
+    db.refresh(st)
+    return {
+        "id": st.id,
+        "result_pin": st.result_pin,
+        "result_pin_active": st.result_pin_active,
+        "cbt_pin": st.cbt_pin,
+        "cbt_pin_active": st.cbt_pin_active,
+    }
 
 @app.put("/api/students/{student_id}")
 def update_student(
@@ -1049,7 +1116,65 @@ def update_student(
     db.commit()
     return {"id": st.id, "full_name": st.full_name, "lifecycle_status": st.lifecycle_status}
 
+@app.post("/api/students/{student_id}/pins/generate")
+def generate_student_pin(
+    student_id: int,
+    pin_type: str = "both",
+    activate: bool = True,
+    current_user: User = Depends(require_roles(["admin", "vp", "bursar"])),
+    db: Session = Depends(get_db),
+):
+    sid = target_school_id(current_user, db)
+    st = db.query(Student).filter(Student.id == student_id, Student.school_id == sid).first()
+    if not st:
+        raise HTTPException(status_code=404, detail="Student not found.")
 
+    kind = pin_type.strip().lower()
+    if kind in ("result", "both"):
+        st.result_pin = secrets.token_hex(3).upper()
+        st.result_pin_active = activate
+    if kind in ("cbt", "both"):
+        st.cbt_pin = secrets.token_hex(3).upper()
+        st.cbt_pin_active = activate
+
+    db.commit()
+    db.refresh(st)
+    return {
+        "id": st.id,
+        "result_pin": st.result_pin,
+        "result_pin_active": st.result_pin_active,
+        "cbt_pin": st.cbt_pin,
+        "cbt_pin_active": st.cbt_pin_active,
+    }
+
+
+@app.patch("/api/students/{student_id}/pins/status")
+def set_student_pin_status(
+    student_id: int,
+    result_pin_active: Optional[bool] = None,
+    cbt_pin_active: Optional[bool] = None,
+    current_user: User = Depends(require_roles(["admin", "vp", "bursar"])),
+    db: Session = Depends(get_db),
+):
+    sid = target_school_id(current_user, db)
+    st = db.query(Student).filter(Student.id == student_id, Student.school_id == sid).first()
+    if not st:
+        raise HTTPException(status_code=404, detail="Student not found.")
+
+    if result_pin_active is not None:
+        st.result_pin_active = result_pin_active
+    if cbt_pin_active is not None:
+        st.cbt_pin_active = cbt_pin_active
+
+    db.commit()
+    db.refresh(st)
+    return {
+        "id": st.id,
+        "result_pin": st.result_pin,
+        "result_pin_active": st.result_pin_active,
+        "cbt_pin": st.cbt_pin,
+        "cbt_pin_active": st.cbt_pin_active,
+    }
 @app.post("/api/students/{student_id}/lifecycle")
 def update_student_lifecycle(
     student_id: int,
@@ -1607,6 +1732,131 @@ def add_cbt_question(
     db.refresh(q)
     return {"id": q.id, "total_marks": float(test.total_marks)}
 
+@app.post("/cbt/verify-pin")
+@app.post("/api/cbt/verify-pin")
+def verify_cbt_pin(payload: CbtPinVerifyRequest, db: Session = Depends(get_db)):
+    admission_no = payload.admission_number.strip()
+    pin_value = payload.cbt_pin.strip()
+
+    target_sid = payload.school_id
+    if payload.school_code and payload.school_code.strip():
+        school = (
+            db.query(School)
+            .filter(School.code == payload.school_code.strip())
+            .first()
+        )
+        if not school:
+            raise HTTPException(status_code=404, detail="School not found.")
+        target_sid = school.id
+
+    if not target_sid:
+        raise HTTPException(status_code=400, detail="school_code or school_id is required.")
+
+    student = (
+        db.query(Student)
+        .filter(
+            Student.school_id == target_sid,
+            Student.admission_number == admission_no,
+        )
+        .first()
+    )
+    if not student:
+        raise HTTPException(status_code=404, detail="Student not found for this school.")
+
+    if student.lifecycle_status != "ACTIVE":
+        raise HTTPException(status_code=403, detail="Student account is not active.")
+
+    if not student.cbt_pin_active or not student.cbt_pin or student.cbt_pin != pin_value:
+        raise HTTPException(status_code=401, detail="Invalid or inactive CBT PIN.")
+
+    tests_query = db.query(CbtTest).filter(
+        CbtTest.school_id == student.school_id,
+        CbtTest.class_id == student.class_id,
+        CbtTest.is_active.is_(True),
+        CbtTest.is_locked.is_(False),
+    )
+    if payload.test_id is not None:
+        tests_query = tests_query.filter(CbtTest.id == payload.test_id)
+
+    available_tests = tests_query.order_by(CbtTest.id.asc()).all()
+    if not available_tests:
+        raise HTTPException(
+            status_code=404,
+            detail="No active, unlocked CBT test is available for your class.",
+        )
+
+    selected_test = available_tests[0]
+
+    attempt = (
+        db.query(CbtAttempt)
+        .filter(
+            CbtAttempt.cbt_test_id == selected_test.id,
+            CbtAttempt.student_id == student.id,
+        )
+        .first()
+    )
+    if attempt and attempt.status in ("SUBMITTED", "AUTO_SUBMITTED"):
+        raise HTTPException(
+            status_code=409,
+            detail="You have already completed this CBT test.",
+        )
+
+    if not attempt:
+        attempt = CbtAttempt(
+            school_id=selected_test.school_id,
+            cbt_test_id=selected_test.id,
+            student_id=student.id,
+            total_marks=selected_test.total_marks,
+            status="IN_PROGRESS",
+            started_at=datetime.utcnow(),
+        )
+        db.add(attempt)
+        db.commit()
+        db.refresh(attempt)
+
+    questions = (
+        db.query(CbtQuestion)
+        .filter(CbtQuestion.cbt_test_id == selected_test.id)
+        .order_by(CbtQuestion.question_order.asc(), CbtQuestion.id.asc())
+        .all()
+    )
+
+    return {
+        "verified": True,
+        "attempt_id": attempt.id,
+        "started_at": attempt.started_at.isoformat() if attempt.started_at else None,
+        "student": {
+            "id": student.id,
+            "school_id": student.school_id,
+            "class_id": student.class_id,
+            "admission_number": student.admission_number,
+            "full_name": student.full_name,
+        },
+        "test": {
+            "id": selected_test.id,
+            "title": selected_test.title,
+            "subject_id": selected_test.subject_id,
+            "exam_type": selected_test.exam_type,
+            "session_label": selected_test.session_label,
+            "term_label": selected_test.term_label,
+            "duration_minutes": selected_test.duration_minutes,
+            "total_marks": float(selected_test.total_marks or 0),
+            "show_result_immediately": selected_test.show_result_immediately,
+        },
+        "questions": [
+            {
+                "id": q.id,
+                "question_order": q.question_order,
+                "question_text": q.question_text,
+                "option_a": q.option_a,
+                "option_b": q.option_b,
+                "option_c": q.option_c,
+                "option_d": q.option_d,
+                "marks": float(q.marks or 0),
+            }
+            for q in questions
+        ],
+    }
 
 @app.post("/api/cbt/tests/{test_id}/admin-control")
 def admin_control_cbt_test(

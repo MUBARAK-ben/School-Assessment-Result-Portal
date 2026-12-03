@@ -122,6 +122,9 @@ class StudentCreateRequest(BaseModel):
     parent_email: Optional[str] = None
     result_pin: Optional[str] = None
     lifecycle_status: str = "ACTIVE"
+    result_pin_active: Optional[bool] = None
+    cbt_pin: Optional[str] = None
+    cbt_pin_active: Optional[bool] = None
 
 
 class StudentUpdateRequest(BaseModel):
@@ -132,6 +135,9 @@ class StudentUpdateRequest(BaseModel):
     passport_data: Optional[str] = None
     parent_name: Optional[str] = None
     parent_phone: Optional[str] = None
+    result_pin_active: Optional[bool] = None
+    cbt_pin: Optional[str] = None
+    cbt_pin_active: Optional[bool] = None
     parent_whatsapp: Optional[str] = None
     parent_email: Optional[str] = None
     result_pin: Optional[str] = None
@@ -300,7 +306,13 @@ class CbtAnswerItem(BaseModel):
 class CbtSubmitRequest(BaseModel):
     student_id: int
     answers: List[CbtAnswerItem]
-
+    
+class CbtPinVerifyRequest(BaseModel):
+    school_code: Optional[str] = None
+    school_id: Optional[int] = None
+    admission_number: str = Field(..., min_length=1)
+    cbt_pin: str = Field(..., min_length=1)
+    test_id: Optional[int] = None
 
 # --- Bursar & Fee Reminders ---
 class FeeStructureCreateRequest(BaseModel):

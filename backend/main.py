@@ -498,6 +498,7 @@ def owner_overview(
 
 
 @app.put("/api/owner/schools/{school_id}/branding")
+@app.put("/api/schools/{school_id}/branding")
 def owner_update_school_branding(
     school_id: int,
     payload: OwnerBrandingUpdateRequest,

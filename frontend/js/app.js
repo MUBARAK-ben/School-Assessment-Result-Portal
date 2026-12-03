@@ -346,7 +346,7 @@ async function loadPortalData() {
   }
  state.notices = await apiRequest("/notices");
   if (role === "super_admin" || state.session?.user?.is_super_admin) {
-    state.ownerSchools = await apiRequest("/api/schools");
+    state.ownerSchools = await apiRequest("/schools");
   }
 }
 

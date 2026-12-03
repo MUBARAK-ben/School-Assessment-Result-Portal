@@ -536,27 +536,25 @@ def _target_students(db: Session, school_id: int, class_id: Optional[int], stude
 def generate_student_pins(
     payload: PinGeneratePayload,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(
+        require_roles(["school_admin", "super_admin", "platform_owner", "admin", "owner"])
+    ),
 ):
-    require_roles(current_user, ["school_admin", "super_admin", "platform_owner", "admin", "owner"])
     _check_school_scope(current_user, payload.school_id)
-
     students = _target_students(db, payload.school_id, payload.class_id, payload.student_ids)
     updated = 0
     for s in students:
         changed = False
-        if payload.target in {"result", "both"} and (not payload.only_missing or not s.result_pin):
+        if payload.target in ("result", "both") and (not payload.only_missing or not s.result_pin):
             s.result_pin = _make_pin(payload.pin_length)
             changed = True
-        if payload.target in {"cbt", "both"} and (not payload.only_missing or not s.cbt_pin):
+        if payload.target in ("cbt", "both") and (not payload.only_missing or not s.cbt_pin):
             s.cbt_pin = _make_pin(payload.pin_length)
             changed = True
         if changed:
             updated += 1
-
     db.commit()
     return {"status": "ok", "matched": len(students), "updated": updated}
-
 
 @pin_router.post("/toggle")
 def toggle_student_pins(

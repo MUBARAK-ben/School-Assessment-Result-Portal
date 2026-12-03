@@ -124,7 +124,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-app.include_router(pin_router)
 
 @app.on_event("startup")
 def on_startup():
@@ -571,6 +570,7 @@ def list_pin_slips(
         }
         for s in students
     ]
+app.include_router(pin_router)
 
 # --- Super Admin / Owner Overview & Branding Lock ---
 @app.get("/api/owner/overview")

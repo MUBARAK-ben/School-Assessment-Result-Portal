@@ -51,6 +51,7 @@ class School(Base):
     users = relationship("User", back_populates="school", cascade="all, delete-orphan")
     classes = relationship("SchoolClass", back_populates="school", cascade="all, delete-orphan")
     students = relationship("Student", back_populates="school", cascade="all, delete-orphan")
+    subscription_payments = relationship("SubscriptionPayment", cascade="all, delete-orphan")
 
 
 class SubscriptionPayment(Base):

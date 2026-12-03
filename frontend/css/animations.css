@@ -12,6 +12,7 @@
   border-radius: 50%;
   filter: blur(72px);
   opacity: 0.25;
+  will-change: transform;
   animation: orbDrift 13s ease-in-out infinite alternate;
 }
 
@@ -100,6 +101,14 @@
   animation-delay: 0.18s;
 }
 
+.stagger-list > *:nth-child(5) {
+  animation-delay: 0.24s;
+}
+
+.stagger-list > *:nth-child(6) {
+  animation-delay: 0.3s;
+}
+
 .btn,
 .kpi-card,
 .nav-item {
@@ -142,6 +151,16 @@
 
 .toast.error {
   border-left: 4px solid #ef4444;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 @media print {

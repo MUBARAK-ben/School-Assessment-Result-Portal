@@ -82,15 +82,15 @@ def init_db(hash_secret_fn):
 
             # Seed core staff roles with custom admin-set PINs
             seed_users = [
-               User(
-                   school_id=school.id,
-                   full_name="Kathir Tech Limited",
-                   email="katheertech@portal.local",
-                   staff_or_admission_code="KTL-001",
-                   role="super_admin",
-                   custom_pin_code="7788",
-                   password_hash=hash_secret_fn("7788"),
-                   is_active=True,
+                User(
+                    school_id=school.id,
+                    full_name="Katheer Tech Limited",
+                    email="katheertech@portal.local",
+                    staff_or_admission_code="KTL-001",
+                    role="super_admin",
+                    custom_pin_code="7788",
+                    password_hash=hash_secret_fn("7788"),
+                    is_active=True,
                 ),
                 User(
                     school_id=school.id,
@@ -163,6 +163,7 @@ def init_db(hash_secret_fn):
                     Subject(school_id=school.id, class_id=primary1.id, name="English Language", code="PRE101", teacher_id=teacher_user.id),
                 ]
             )
+
         target_school = db.query(School).first()
         existing_super_admin = (
             db.query(User)

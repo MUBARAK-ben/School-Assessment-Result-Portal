@@ -1,12 +1,16 @@
 import os
 import secrets
+import string
 from datetime import datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import Optional
 from urllib.parse import quote
-import string
+
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
@@ -53,9 +57,9 @@ from schemas import (
     CbtQuestionCreateRequest,
     CbtSubmitRequest,
     CbtTestCreateRequest,
+    ClassCreateRequest,
     ClassEntryRequest,
     ClassExitRequest,
-    ClassCreateRequest,
     DisciplineLogCreateRequest,
     DomainRatingUpsertRequest,
     FeePaymentCreateRequest,
@@ -81,6 +85,8 @@ from schemas import (
     SubscriptionUpdateRequest,
     TimetableSlotCreateRequest,
 )
+
+DEFAULT_SCHOOL_NAME = "Al-Hilal Model Academy"
 
 
 # --- Owner & Subscription Schemas ---
@@ -124,6 +130,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
 
 @app.on_event("startup")
 def on_startup():
@@ -200,6 +207,16 @@ def format_currency(amount: Decimal, school: School) -> str:
     return f"₦{Decimal(amount or 0):,.2f}"
 
 
+def get_subscription_amount(school: School) -> tuple[str, float]:
+    currency = (school.billing_currency or "NGN").upper()
+    amount = (
+        Decimal(school.annual_price_usd or 0)
+        if currency == "USD"
+        else Decimal(school.annual_price_ngn or 300000)
+    )
+    return currency, float(amount)
+
+
 def build_subscription_summary(school: School, reminder_window_days: int = 30) -> dict:
     now = datetime.utcnow()
     expires_at = school.license_expires_at
@@ -221,23 +238,41 @@ def build_subscription_summary(school: School, reminder_window_days: int = 30) -
             if days_remaining <= reminder_window_days:
                 is_expiring_soon = True
 
-    reminder_message = None
+    currency, subscription_amount = get_subscription_amount(school)
+    formatted_amount = format_currency(Decimal(str(subscription_amount)), school)
+    date_label = expires_at.strftime("%Y-%m-%d") if expires_at else "Not set"
+    school_display_name = school.name or DEFAULT_SCHOOL_NAME
+
     if computed_status == "SUSPENDED":
-        reminder_message = "This school portal is currently suspended. Contact Katheer Tech Limited or renew your subscription."
+        reminder_message = (
+            f"Subscription Notice ({school_display_name}): Status is SUSPENDED. "
+            f"Renewal/Expiry Date: {date_label}. Subscription Amount: {formatted_amount}. "
+            f"Contact Katheer Tech Limited / Super Admin."
+        )
     elif is_expired:
-        reminder_message = "Your school subscription has expired. Renew now to keep uninterrupted access."
+        reminder_message = (
+            f"Subscription Notice ({school_display_name}): Status is EXPIRED on {date_label}. "
+            f"Subscription Amount: {formatted_amount}. Contact Super Admin to renew."
+        )
     elif is_expiring_soon and expires_at is not None:
         reminder_message = (
-            f"Subscription reminder: Your plan expires in {days_remaining} day(s) "
-            f"on {expires_at.strftime('%Y-%m-%d')}. Renew now to avoid service interruption."
+            f"Subscription Notice ({school_display_name}): Active—expires in {days_remaining} day(s) "
+            f"on {date_label}. Subscription Amount: {formatted_amount}."
+        )
+    else:
+        reminder_message = (
+            f"Subscription Notice ({school_display_name}): Status is {computed_status}. "
+            f"Renewal/Expiry Date: {date_label}. Subscription Amount: {formatted_amount}."
         )
 
     return {
         "school_id": school.id,
         "school_code": school.school_code,
-        "school_name": school.name,
+        "school_name": school_display_name,
         "subscription_plan": school.subscription_plan or "ANNUAL",
-        "billing_currency": (school.billing_currency or "NGN").upper(),
+        "billing_currency": currency,
+        "subscription_amount": subscription_amount,
+        "formatted_amount": formatted_amount,
         "annual_price_ngn": float(school.annual_price_ngn or 300000),
         "annual_price_usd": float(school.annual_price_usd or 0),
         "license_status": computed_status,
@@ -246,6 +281,7 @@ def build_subscription_summary(school: School, reminder_window_days: int = 30) -
         "is_expiring_soon": is_expiring_soon,
         "is_expired": is_expired,
         "reminder_message": reminder_message,
+        "read_only_for_school_admin": True,
     }
 
 
@@ -254,7 +290,7 @@ def serialize_school(s: School) -> dict:
     return {
         "id": s.id,
         "school_code": s.school_code,
-        "name": s.name,
+        "name": s.name or DEFAULT_SCHOOL_NAME,
         "motto": s.motto,
         "address": s.address,
         "phone": s.phone,
@@ -270,6 +306,8 @@ def serialize_school(s: School) -> dict:
         "exam_max": s.exam_max,
         "subscription_plan": s.subscription_plan,
         "billing_currency": s.billing_currency,
+        "subscription_amount": sub["subscription_amount"],
+        "formatted_amount": sub["formatted_amount"],
         "annual_price_usd": float(s.annual_price_usd),
         "annual_price_ngn": float(s.annual_price_ngn),
         "ngn_per_usd": float(s.ngn_per_usd),
@@ -288,7 +326,12 @@ def serialize_school(s: School) -> dict:
 # --- Health & Public School Info ---
 @app.get("/api/health")
 def health_check():
-    return {"status": "ok", "service": "Katheer Complete School Portal", "timestamp": datetime.utcnow().isoformat()}
+    return {
+        "status": "ok",
+        "service": "Katheer Complete School Portal",
+        "default_school": DEFAULT_SCHOOL_NAME,
+        "timestamp": datetime.utcnow().isoformat(),
+    }
 
 
 @app.get("/api/schools/public/{school_code}")
@@ -303,7 +346,7 @@ def get_public_school_info(school_code: str, db: Session = Depends(get_db)):
     return {
         "id": school.id,
         "school_code": school.school_code,
-        "name": school.name,
+        "name": school.name or DEFAULT_SCHOOL_NAME,
         "motto": school.motto,
         "address": school.address,
         "phone": school.phone,
@@ -432,7 +475,7 @@ def student_portal_access(payload: StudentPortalLoginRequest, db: Session = Depe
         "school": {
             "id": school.id,
             "school_code": school.school_code,
-            "name": school.name,
+            "name": school.name or DEFAULT_SCHOOL_NAME,
             "motto": school.motto,
             "address": school.address,
             "phone": school.phone,
@@ -445,9 +488,6 @@ def student_portal_access(payload: StudentPortalLoginRequest, db: Session = Depe
         },
     }
 
-import string
-from fastapi import APIRouter
-from pydantic import BaseModel, Field
 
 pin_router = APIRouter(prefix="/api/pins", tags=["Result & CBT PINs"])
 
@@ -570,7 +610,10 @@ def list_pin_slips(
         }
         for s in students
     ]
+
+
 app.include_router(pin_router)
+
 
 # --- Super Admin / Owner Overview & Branding Lock ---
 @app.get("/api/owner/overview")
@@ -611,7 +654,7 @@ def owner_overview(
             {
                 "id": p.id,
                 "school_id": p.school_id,
-                "school_name": schools_map[p.school_id].name if p.school_id in schools_map else "School",
+                "school_name": schools_map[p.school_id].name if p.school_id in schools_map else DEFAULT_SCHOOL_NAME,
                 "amount": float(p.amount),
                 "currency": p.currency,
                 "billing_cycle": p.billing_cycle,
@@ -713,7 +756,7 @@ def create_school(
 
     school = School(
         school_code=code,
-        name=payload.name.strip(),
+        name=(payload.name or DEFAULT_SCHOOL_NAME).strip(),
         motto=payload.motto,
         address=payload.address,
         phone=payload.phone,
@@ -765,7 +808,7 @@ def get_school_subscription_status(
 def school_self_service_renew(
     school_id: int,
     payload: SelfServiceRenewalRequest,
-    current_user: User = Depends(require_roles(["admin", "super_admin"])),
+    current_user: User = Depends(require_roles(["super_admin"])),
     db: Session = Depends(get_db),
 ):
     sid = target_school_id(current_user, db, school_id)
@@ -797,12 +840,12 @@ def school_self_service_renew(
         payment_method=payload.payment_method,
         reference_code=ref,
         days_added=days,
-        notes=payload.notes or "Self-service renewal via school admin portal",
+        notes=payload.notes or "Subscription renewal recorded by Super Admin",
         recorded_by_user_id=current_user.id,
     )
     db.add(payment)
     db.flush()
-    log_audit(db, school.id, current_user, "SELF_SERVICE_RENEWAL", "SubscriptionPayment", payment.id, f"Ref {ref}, +{days} days")
+    log_audit(db, school.id, current_user, "SUBSCRIPTION_RENEWAL", "SubscriptionPayment", payment.id, f"Ref {ref}, +{days} days")
     db.commit()
     return {
         "reference_code": ref,
@@ -1161,6 +1204,8 @@ def enroll_student(
     db.commit()
     db.refresh(st)
     return {"id": st.id, "admission_number": st.admission_number, "full_name": st.full_name}
+
+
 @app.post("/api/students/{student_id}/pins/generate")
 def generate_student_pin(
     student_id: int,
@@ -1220,6 +1265,7 @@ def set_student_pin_status(
         "cbt_pin": st.cbt_pin,
         "cbt_pin_active": st.cbt_pin_active,
     }
+
 
 @app.put("/api/students/{student_id}")
 def update_student(
@@ -1241,65 +1287,7 @@ def update_student(
     db.commit()
     return {"id": st.id, "full_name": st.full_name, "lifecycle_status": st.lifecycle_status}
 
-@app.post("/api/students/{student_id}/pins/generate")
-def generate_student_pin(
-    student_id: int,
-    pin_type: str = "both",
-    activate: bool = True,
-    current_user: User = Depends(require_roles(["admin", "vp", "bursar"])),
-    db: Session = Depends(get_db),
-):
-    sid = target_school_id(current_user, db)
-    st = db.query(Student).filter(Student.id == student_id, Student.school_id == sid).first()
-    if not st:
-        raise HTTPException(status_code=404, detail="Student not found.")
 
-    kind = pin_type.strip().lower()
-    if kind in ("result", "both"):
-        st.result_pin = secrets.token_hex(3).upper()
-        st.result_pin_active = activate
-    if kind in ("cbt", "both"):
-        st.cbt_pin = secrets.token_hex(3).upper()
-        st.cbt_pin_active = activate
-
-    db.commit()
-    db.refresh(st)
-    return {
-        "id": st.id,
-        "result_pin": st.result_pin,
-        "result_pin_active": st.result_pin_active,
-        "cbt_pin": st.cbt_pin,
-        "cbt_pin_active": st.cbt_pin_active,
-    }
-
-
-@app.patch("/api/students/{student_id}/pins/status")
-def set_student_pin_status(
-    student_id: int,
-    result_pin_active: Optional[bool] = None,
-    cbt_pin_active: Optional[bool] = None,
-    current_user: User = Depends(require_roles(["admin", "vp", "bursar"])),
-    db: Session = Depends(get_db),
-):
-    sid = target_school_id(current_user, db)
-    st = db.query(Student).filter(Student.id == student_id, Student.school_id == sid).first()
-    if not st:
-        raise HTTPException(status_code=404, detail="Student not found.")
-
-    if result_pin_active is not None:
-        st.result_pin_active = result_pin_active
-    if cbt_pin_active is not None:
-        st.cbt_pin_active = cbt_pin_active
-
-    db.commit()
-    db.refresh(st)
-    return {
-        "id": st.id,
-        "result_pin": st.result_pin,
-        "result_pin_active": st.result_pin_active,
-        "cbt_pin": st.cbt_pin,
-        "cbt_pin_active": st.cbt_pin_active,
-    }
 @app.post("/api/students/{student_id}/lifecycle")
 def update_student_lifecycle(
     student_id: int,
@@ -1857,6 +1845,7 @@ def add_cbt_question(
     db.refresh(q)
     return {"id": q.id, "total_marks": float(test.total_marks)}
 
+
 @app.post("/cbt/verify-pin")
 @app.post("/api/cbt/verify-pin")
 def verify_cbt_pin(payload: CbtPinVerifyRequest, db: Session = Depends(get_db)):
@@ -1867,7 +1856,7 @@ def verify_cbt_pin(payload: CbtPinVerifyRequest, db: Session = Depends(get_db)):
     if payload.school_code and payload.school_code.strip():
         school = (
             db.query(School)
-            .filter(School.code == payload.school_code.strip())
+            .filter(School.school_code == payload.school_code.strip().upper())
             .first()
         )
         if not school:
@@ -1982,6 +1971,7 @@ def verify_cbt_pin(payload: CbtPinVerifyRequest, db: Session = Depends(get_db)):
             for q in questions
         ],
     }
+
 
 @app.post("/api/cbt/tests/{test_id}/admin-control")
 def admin_control_cbt_test(
@@ -2636,7 +2626,7 @@ def log_and_build_fee_reminder(
 
     msg = (payload.custom_message or default_tpl).format(
         parent_name=student.parent_name or "Parent/Guardian",
-        school_name=school.name,
+        school_name=school.name or DEFAULT_SCHOOL_NAME,
         student_name=student.full_name,
         class_name=cls.name if cls else "",
         term=school.current_term,
@@ -2770,7 +2760,7 @@ def get_report_card(
 
     return {
         "school": {
-            "name": school.name,
+            "name": school.name or DEFAULT_SCHOOL_NAME,
             "motto": school.motto,
             "address": school.address,
             "phone": school.phone,
@@ -2879,7 +2869,7 @@ def list_audit_logs(
     sid = target_school_id(current_user, db)
     rows = (
         db.query(AuditLog)
-        .filter(AuditLog.school_id  == sid)
+        .filter(AuditLog.school_id == sid)
         .order_by(AuditLog.id.desc())
         .limit(limit)
         .all()
@@ -2896,9 +2886,6 @@ def list_audit_logs(
         }
         for r in rows
     ]
-from pathlib import Path
-from fastapi.responses import FileResponse, HTMLResponse
-from fastapi.staticfiles import StaticFiles
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 FRONTEND_DIR = ROOT_DIR / "frontend"

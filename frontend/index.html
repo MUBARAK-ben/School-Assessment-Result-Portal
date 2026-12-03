@@ -23,13 +23,13 @@
         <img id="auth-school-logo" class="brand-logo hidden" alt="School Logo" />
         <div id="auth-logo-fallback" class="brand-badge gentle-pulse">KATHEER</div>
         <div>
-          <h1 id="auth-school-name">School Management &amp; Result Portal</h1>
+          <h1 id="auth-school-name">Katheer School Portal</h1>
           <p id="auth-school-motto" class="muted">Multi-School Academic, CBT, Bursar, VP &amp; Operations Platform</p>
         </div>
       </div>
 
       <div class="auth-mode-tabs" role="tablist">
-        <button type="button" class="tab-pill active" data-auth-mode="staff">Staff / Admin / VP / Bursar / Owner</button>
+        <button type="button" class="tab-pill active" data-auth-mode="staff">Staff / Admin / VP / Bursar / Super Admin</button>
         <button type="button" class="tab-pill" data-auth-mode="student">Parent &amp; Student Portal</button>
       </div>
 
@@ -78,7 +78,7 @@
         <button type="button" id="sidebar-toggle" class="icon-btn" aria-label="Toggle Menu">☰</button>
         <img id="top-school-logo" class="top-logo hidden" alt="School Logo" />
         <div>
-          <strong id="top-school-name">School Portal</strong>
+          <strong id="top-school-name">Katheer School Portal</strong>
           <div id="top-term-badge" class="sub-badge">2026/2027 • First Term</div>
         </div>
       </div>
@@ -99,19 +99,11 @@
       </aside>
 
       <main id="main-content" class="main-content rise-in">
-        <!-- Subscription Reminder & Self-Service Renewal Banner (populated by JS) -->
-        <section id="subscription-alert-banner" class="subscription-banner hidden" aria-live="polite">
-          <div class="subscription-banner-copy">
-            <strong id="subscription-banner-title">Subscription Notice</strong>
-            <p id="subscription-banner-text" class="muted"></p>
-          </div>
-          <div class="subscription-banner-actions">
-            <button type="button" id="banner-renew-btn" class="btn btn-primary btn-sm">Subscribe / Renew (₦300,000/yr)</button>
-          </div>
-        </section>
+        <!-- Read-only Subscription Notice Banner for School Admins (populated by JS) -->
+        <section id="subscription-alert-banner" class="subscription-banner hidden" aria-live="polite"></section>
 
-        <!-- Super Admin / Owner Provisioning, Branding & Subscription Panel (populated/toggled by JS) -->
-        <section id="owner-console-panel" class="owner-panel hidden" aria-label="Super Admin Owner Controls"></section>
+        <!-- Super Admin Provisioning, Branding & Subscription Panel (populated/toggled by JS) -->
+        <section id="owner-console-panel" class="owner-panel hidden" aria-label="Super Admin Controls"></section>
 
         <section id="kpi-strip" class="kpi-grid stagger-list"></section>
         <div id="section-outlet" class="section-outlet"></div>
@@ -119,7 +111,7 @@
     </div>
   </div>
 
-  <!-- REPORT CARD / RECEIPT / REMINDER / RENEWAL / CSV MODAL -->
+  <!-- REPORT CARD / PIN SLIPS / SCHOOL EDITOR / CSV MODAL -->
   <div id="modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div id="modal-card" class="modal-card pop-scale">
       <div class="modal-header no-print">

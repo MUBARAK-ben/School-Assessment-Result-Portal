@@ -48,6 +48,7 @@ export async function apiRequest(path, { method = "GET", body = null, auth = tru
 
   return data;
 }
+
 export function generatePins(payload) {
   return apiRequest("/pins/generate", {
     method: "POST",

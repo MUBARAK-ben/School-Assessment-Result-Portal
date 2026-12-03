@@ -1,7 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
 from typing import List, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 # --- Auth & Multi-School ---
@@ -29,10 +29,10 @@ class SchoolCreateRequest(BaseModel):
     current_term: str = "First Term"
     subscription_plan: str = "Annual Pro"
     billing_currency: str = "USD"
-    annual_price_usd: Decimal = Decimal("300.00")
-    annual_price_ngn: Decimal = Decimal("300000.00")
-    ngn_per_usd: Decimal = Decimal("1360.00")
-    license_days: int = 365
+    annual_price_usd: Decimal = Field(default=Decimal("300.00"), ge=0)
+    annual_price_ngn: Decimal = Field(default=Decimal("300000.00"), ge=0)
+    ngn_per_usd: Decimal = Field(default=Decimal("1360.00"), gt=0)
+    license_days: int = Field(default=365, ge=1)
     admin_name: str = "School Principal"
     admin_email: str = "admin@school.edu.ng"
     admin_pin: str = "1234"
@@ -50,9 +50,9 @@ class SchoolBrandingUpdateRequest(BaseModel):
     current_term: Optional[str] = None
     closing_date: Optional[str] = None
     resumption_date: Optional[str] = None
-    ca1_max: Optional[int] = None
-    ca2_max: Optional[int] = None
-    exam_max: Optional[int] = None
+    ca1_max: Optional[int] = Field(default=None, ge=0)
+    ca2_max: Optional[int] = Field(default=None, ge=0)
+    exam_max: Optional[int] = Field(default=None, ge=0)
     whatsapp_reminder_template: Optional[str] = None
     sms_reminder_template: Optional[str] = None
 
@@ -60,12 +60,12 @@ class SchoolBrandingUpdateRequest(BaseModel):
 class SubscriptionUpdateRequest(BaseModel):
     subscription_plan: Optional[str] = None
     billing_currency: Optional[str] = None
-    annual_price_usd: Optional[Decimal] = None
-    annual_price_ngn: Optional[Decimal] = None
-    ngn_per_usd: Optional[Decimal] = None
+    annual_price_usd: Optional[Decimal] = Field(default=None, ge=0)
+    annual_price_ngn: Optional[Decimal] = Field(default=None, ge=0)
+    ngn_per_usd: Optional[Decimal] = Field(default=None, gt=0)
     license_status: Optional[str] = None
-    add_days: int = 365
-    payment_amount: Optional[Decimal] = None
+    add_days: int = Field(default=365, ge=0)
+    payment_amount: Optional[Decimal] = Field(default=None, ge=0)
     payment_method: str = "Bank Transfer"
     reference_code: Optional[str] = None
     notes: Optional[str] = None
@@ -98,7 +98,7 @@ class ClassCreateRequest(BaseModel):
     name: str = Field(..., min_length=1)
     section: str = "Secondary"
     form_teacher_id: Optional[int] = None
-    capacity: int = 40
+    capacity: int = Field(default=40, ge=1)
 
 
 class SubjectCreateRequest(BaseModel):
@@ -106,7 +106,7 @@ class SubjectCreateRequest(BaseModel):
     name: str = Field(..., min_length=1)
     code: Optional[str] = None
     teacher_id: Optional[int] = None
-    max_score: int = 100
+    max_score: int = Field(default=100, ge=1)
 
 
 class StudentCreateRequest(BaseModel):
@@ -181,7 +181,7 @@ class TimetableSlotCreateRequest(BaseModel):
     subject_id: Optional[int] = None
     teacher_id: Optional[int] = None
     day_of_week: str
-    period_number: int = 1
+    period_number: int = Field(default=1, ge=1)
     period_label: Optional[str] = None
     start_time: str
     end_time: str
@@ -195,7 +195,7 @@ class SchemeItemCreateRequest(BaseModel):
     teacher_id: Optional[int] = None
     session_label: Optional[str] = None
     term_label: Optional[str] = None
-    week_number: int = 1
+    week_number: int = Field(default=1, ge=1)
     topic: str
     subtopics: Optional[str] = None
     status: str = "PENDING"
@@ -207,7 +207,7 @@ class LessonNoteCreateRequest(BaseModel):
     subject_id: int
     session_label: Optional[str] = None
     term_label: Optional[str] = None
-    week_number: int = 1
+    week_number: int = Field(default=1, ge=1)
     title: str
     content: str
 
@@ -224,9 +224,9 @@ class ScoreUpsertRequest(BaseModel):
     subject_id: int
     session_label: Optional[str] = None
     term_label: Optional[str] = None
-    ca1_score: Decimal = Decimal("0")
-    ca2_score: Decimal = Decimal("0")
-    exam_score: Decimal = Decimal("0")
+    ca1_score: Decimal = Field(default=Decimal("0"), ge=0)
+    ca2_score: Decimal = Field(default=Decimal("0"), ge=0)
+    exam_score: Decimal = Field(default=Decimal("0"), ge=0)
     remark: Optional[str] = None
 
 
@@ -242,16 +242,16 @@ class DomainRatingUpsertRequest(BaseModel):
     student_id: int
     session_label: Optional[str] = None
     term_label: Optional[str] = None
-    punctuality: int = 4
-    attendance_rating: int = 4
-    self_control: int = 4
-    neatness: int = 4
-    responsibility: int = 4
-    diligence: int = 4
-    attentiveness: int = 4
-    legibility: int = 4
-    accuracy: int = 4
-    sports_and_games: int = 4
+    punctuality: int = Field(default=4, ge=1, le=5)
+    attendance_rating: int = Field(default=4, ge=1, le=5)
+    self_control: int = Field(default=4, ge=1, le=5)
+    neatness: int = Field(default=4, ge=1, le=5)
+    responsibility: int = Field(default=4, ge=1, le=5)
+    diligence: int = Field(default=4, ge=1, le=5)
+    attentiveness: int = Field(default=4, ge=1, le=5)
+    legibility: int = Field(default=4, ge=1, le=5)
+    accuracy: int = Field(default=4, ge=1, le=5)
+    sports_and_games: int = Field(default=4, ge=1, le=5)
     teacher_remark: Optional[str] = None
     vp_remark: Optional[str] = None
     principal_remark: Optional[str] = None
@@ -277,20 +277,20 @@ class CbtTestCreateRequest(BaseModel):
     exam_type: str = "CA"
     session_label: Optional[str] = None
     term_label: Optional[str] = None
-    duration_minutes: int = 30
+    duration_minutes: int = Field(default=30, ge=1)
     sync_target: str = "CA1"
     show_result_immediately: bool = True
 
 
 class CbtQuestionCreateRequest(BaseModel):
-    question_order: int = 1
+    question_order: int = Field(default=1, ge=1)
     question_text: str
     option_a: str
     option_b: str
     option_c: str
     option_d: str
     correct_option: str = Field(..., pattern="^(A|B|C|D)$")
-    marks: Decimal = Decimal("1.00")
+    marks: Decimal = Field(default=Decimal("1.00"), gt=0)
 
 
 class CbtAdminControlRequest(BaseModel):
@@ -302,11 +302,22 @@ class CbtAnswerItem(BaseModel):
     question_id: int
     selected_option: Optional[str] = None
 
+    @field_validator("selected_option")
+    @classmethod
+    def normalize_option(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = v.strip().upper()
+        if cleaned not in {"A", "B", "C", "D"}:
+            raise ValueError("selected_option must be A, B, C, or D")
+        return cleaned
+
 
 class CbtSubmitRequest(BaseModel):
     student_id: int
     answers: List[CbtAnswerItem]
-    
+
+
 class CbtPinVerifyRequest(BaseModel):
     school_code: Optional[str] = None
     school_id: Optional[int] = None
@@ -314,25 +325,26 @@ class CbtPinVerifyRequest(BaseModel):
     cbt_pin: str = Field(..., min_length=1)
     test_id: Optional[int] = None
 
+
 # --- Bursar & Fee Reminders ---
 class FeeStructureCreateRequest(BaseModel):
     class_id: Optional[int] = None
     session_label: Optional[str] = None
     term_label: Optional[str] = None
-    tuition_fee: Decimal = Decimal("0")
-    exam_fee: Decimal = Decimal("0")
-    sport_wear_fee: Decimal = Decimal("0")
-    lesson_fee: Decimal = Decimal("0")
-    pta_and_other_fee: Decimal = Decimal("0")
+    tuition_fee: Decimal = Field(default=Decimal("0"), ge=0)
+    exam_fee: Decimal = Field(default=Decimal("0"), ge=0)
+    sport_wear_fee: Decimal = Field(default=Decimal("0"), ge=0)
+    lesson_fee: Decimal = Field(default=Decimal("0"), ge=0)
+    pta_and_other_fee: Decimal = Field(default=Decimal("0"), ge=0)
 
 
 class StudentFeeAccountUpsertRequest(BaseModel):
     student_id: int
     session_label: Optional[str] = None
     term_label: Optional[str] = None
-    balance_brought_forward: Decimal = Decimal("0")
-    current_term_bill: Decimal = Decimal("0")
-    discount_amount: Decimal = Decimal("0")
+    balance_brought_forward: Decimal = Field(default=Decimal("0"), ge=0)
+    current_term_bill: Decimal = Field(default=Decimal("0"), ge=0)
+    discount_amount: Decimal = Field(default=Decimal("0"), ge=0)
     discount_reason: Optional[str] = None
 
 

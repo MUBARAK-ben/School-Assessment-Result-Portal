@@ -7,6 +7,8 @@ import {
   updateSessionSchool,
 } from "./auth.js";
 
+const DEFAULT_SCHOOL_NAME = "Al-Hilal Model Academy";
+
 const state = {
   session: null,
   activeTab: "overview",
@@ -30,6 +32,15 @@ const state = {
   latestCsvFilename: "report-card.csv",
   cbtTimerInterval: null,
 };
+
+function isSuperAdminSession() {
+  const role = (state.session?.user?.role || "").toLowerCase();
+  return Boolean(state.session?.user?.is_super_admin || role === "super_admin");
+}
+
+function isSchoolAdminSession() {
+  return state.session?.mode === "staff" && state.session?.user?.role === "admin" && !isSuperAdminSession();
+}
 
 // --- Toast & Modal Helpers ---
 function showToast(message, type = "success") {
@@ -115,6 +126,13 @@ function formatSchoolPrice(school = {}) {
     : `$${Number(school.annual_price_usd || 300).toLocaleString()}/yr`;
 }
 
+function formatSubscriptionDate(school = {}) {
+  if (!school.license_expires_at) return "Not set";
+  const dt = new Date(school.license_expires_at);
+  if (Number.isNaN(dt.getTime())) return String(school.license_expires_at);
+  return dt.toLocaleDateString();
+}
+
 function getDaysRemaining(school = {}) {
   if (typeof school.days_remaining === "number") return school.days_remaining;
   if (!school.license_expires_at) return null;
@@ -129,18 +147,23 @@ async function hydratePublicSchool(code = "AL-HILAL") {
   if (!cleanCode) return;
   try {
     const info = await apiRequest(`/schools/public/${encodeURIComponent(cleanCode)}`, { auth: false });
-    document.getElementById("auth-school-name").textContent = info.name || "Al-Hilal Complete School Portal";
-    document.getElementById("auth-school-motto").textContent =
-      info.motto || "Multi-School Academic, CBT, Bursar, VP & Operations Platform";
+    const nameEl = document.getElementById("auth-school-name");
+    const mottoEl = document.getElementById("auth-school-motto");
+    if (nameEl) nameEl.textContent = info.name || DEFAULT_SCHOOL_NAME;
+    if (mottoEl) {
+      mottoEl.textContent = info.motto || "Multi-School Academic, CBT, Bursar, VP & Operations Platform";
+    }
     const logoImg = document.getElementById("auth-school-logo");
     const badge = document.getElementById("auth-logo-fallback");
-    if (info.logo_data) {
-      logoImg.src = info.logo_data;
-      logoImg.classList.remove("hidden");
-      badge.classList.add("hidden");
-    } else {
-      logoImg.classList.add("hidden");
-      badge.classList.remove("hidden");
+    if (logoImg && badge) {
+      if (info.logo_data) {
+        logoImg.src = info.logo_data;
+        logoImg.classList.remove("hidden");
+        badge.classList.add("hidden");
+      } else {
+        logoImg.classList.add("hidden");
+        badge.classList.remove("hidden");
+      }
     }
   } catch {
     // Keep defaults if offline or school code not found yet
@@ -152,10 +175,9 @@ function renderSubscriptionAlertBanner() {
   if (!banner) return;
 
   const school = state.school || state.session?.school || {};
-  const isStaffAdmin = state.session?.mode === "staff" && state.session?.user?.role === "admin";
-  const isOwner = Boolean(state.session?.user?.is_super_admin);
+  const isOwner = isSuperAdminSession();
 
-  if (!isStaffAdmin || isOwner) {
+  if (!isSchoolAdminSession() || isOwner) {
     banner.classList.add("hidden");
     banner.innerHTML = "";
     return;
@@ -176,12 +198,11 @@ function renderSubscriptionAlertBanner() {
   }
 
   const priceLabel = formatSchoolPrice(school);
+  const expiryLabel = formatSubscriptionDate(school);
   const heading = isExpired
-    ? "School License Expired — Self-Service Renewal Required"
-    : `Subscription Expiring Soon (${daysLeft} day${daysLeft === 1 ? "" : "s"} left)`;
-  const detail = isExpired
-    ? `Your annual license (${priceLabel}) has expired. Renew now to restore uninterrupted staff & student access.`
-    : `Renew your annual license (${priceLabel}) early so there is zero interruption to CBT exams, Bursar, and Report Cards.`;
+    ? `Subscription Notice: License Expired (${expiryLabel})`
+    : `Subscription Notice: Expiring Soon (${daysLeft} day${daysLeft === 1 ? "" : "s"} left — ${expiryLabel})`;
+  const detail = `Status: ${status} · Subscription Date: ${expiryLabel} · Amount: ${priceLabel}. Subscription edits and renewals are managed by Super Admin.`;
 
   banner.className = `subscription-banner ${isExpired ? "expired" : ""}`;
   banner.innerHTML = `
@@ -190,11 +211,11 @@ function renderSubscriptionAlertBanner() {
       <p>${detail}</p>
     </div>
     <div class="subscription-banner-actions">
-      <button type="button" id="banner-renew-now-btn" class="btn btn-sm btn-primary">Renew Subscription Now</button>
+      <button type="button" id="banner-view-notice-btn" class="btn btn-sm btn-secondary">View Subscription Notice</button>
     </div>
   `;
 
-  document.getElementById("banner-renew-now-btn")?.addEventListener("click", async () => {
+  document.getElementById("banner-view-notice-btn")?.addEventListener("click", async () => {
     state.activeTab = "school_sub";
     renderNav();
     await renderActiveSection();
@@ -203,40 +224,51 @@ function renderSubscriptionAlertBanner() {
 
 function updateTopbarAndSubscription() {
   const school = state.school || state.session?.school || {};
-  document.getElementById("top-school-name").textContent = school.name || "Al-Hilal Complete School Portal";
-  document.getElementById("top-term-badge").textContent =
-    `${school.current_session || "2026/2027"} • ${school.current_term || "First Term"}`;
+  const topName = document.getElementById("top-school-name");
+  const topTerm = document.getElementById("top-term-badge");
+  if (topName) topName.textContent = school.name || DEFAULT_SCHOOL_NAME;
+  if (topTerm) {
+    topTerm.textContent = `${school.current_session || "2026/2027"} • ${school.current_term || "First Term"}`;
+  }
 
   const topLogo = document.getElementById("top-school-logo");
-  if (school.logo_data) {
-    topLogo.src = school.logo_data;
-    topLogo.classList.remove("hidden");
-  } else {
-    topLogo.classList.add("hidden");
+  if (topLogo) {
+    if (school.logo_data) {
+      topLogo.src = school.logo_data;
+      topLogo.classList.remove("hidden");
+    } else {
+      topLogo.classList.add("hidden");
+    }
   }
 
   const subPill = document.getElementById("subscription-pill");
-  const status = (school.license_status || "ACTIVE").toUpperCase();
-  const daysLeft = getDaysRemaining(school);
-  const priceLabel = formatSchoolPrice(school);
-  const daysTag = daysLeft !== null ? ` (${Math.max(daysLeft, 0)}d)` : "";
+  if (subPill) {
+    const status = (school.license_status || "ACTIVE").toUpperCase();
+    const daysLeft = getDaysRemaining(school);
+    const priceLabel = formatSchoolPrice(school);
+    const daysTag = daysLeft !== null ? ` (${Math.max(daysLeft, 0)}d)` : "";
 
-  subPill.textContent = `${priceLabel} • ${status}${daysTag}`;
-  subPill.classList.remove("warn", "expired");
-  if (status === "EXPIRED" || (daysLeft !== null && daysLeft <= 0)) {
-    subPill.classList.add("expired");
-  } else if (school.show_expiry_warning || status === "EXPIRING_SOON" || (daysLeft !== null && daysLeft <= 30)) {
-    subPill.classList.add("warn");
+    subPill.textContent = `${priceLabel} • ${status}${daysTag}`;
+    subPill.classList.remove("warn", "expired");
+    if (status === "EXPIRED" || (daysLeft !== null && daysLeft <= 0)) {
+      subPill.classList.add("expired");
+    } else if (school.show_expiry_warning || status === "EXPIRING_SOON" || (daysLeft !== null && daysLeft <= 30)) {
+      subPill.classList.add("warn");
+    }
   }
 
+  const userNameEl = document.getElementById("current-user-name");
+  const userRoleEl = document.getElementById("current-user-role");
   if (state.session?.mode === "staff") {
-    document.getElementById("current-user-name").textContent = state.session.user.full_name;
-    document.getElementById("current-user-role").textContent = state.session.user.is_super_admin
-      ? "PLATFORM OWNER"
-      : state.session.user.role;
+    if (userNameEl) userNameEl.textContent = state.session.user.full_name;
+    if (userRoleEl) {
+      userRoleEl.textContent = isSuperAdminSession()
+        ? "SUPER ADMIN"
+        : state.session.user.role;
+    }
   } else if (state.session?.mode === "student_parent") {
-    document.getElementById("current-user-name").textContent = state.session.student.full_name;
-    document.getElementById("current-user-role").textContent = "Parent / Student";
+    if (userNameEl) userNameEl.textContent = state.session.student.full_name;
+    if (userRoleEl) userRoleEl.textContent = "Parent / Student";
   }
 
   renderSubscriptionAlertBanner();
@@ -251,11 +283,11 @@ function navItemsForSession() {
   }
 
   const role = state.session?.user?.role;
-  const isOwner = Boolean(state.session?.user?.is_super_admin || role === "super_admin");
+  const isOwner = isSuperAdminSession();
 
   const all = [
     ...(isOwner
-      ? [{ id: "owner_console", label: "Owner Console (All Schools)", roles: ["super_admin", "admin"] }]
+      ? [{ id: "owner_console", label: "Super Admin Console (Schools & Subs)", roles: ["super_admin", "admin"] }]
       : []),
     { id: "overview", label: "Dashboard Overview", roles: ["super_admin", "admin", "vp", "teacher", "bursar", "parent"] },
     { id: "admin_control", label: "Admin Command & Staff/PINs", roles: ["super_admin", "admin"] },
@@ -266,13 +298,18 @@ function navItemsForSession() {
     { id: "academics", label: "Scores, Domains & Report Card", roles: ["super_admin", "admin", "vp", "teacher", "parent"] },
     { id: "bursar", label: "Bursar & Fee Reminders", roles: ["super_admin", "bursar", "admin", "vp"] },
     { id: "vp_conduct", label: "VP Discipline & Audit", roles: ["super_admin", "vp", "admin"] },
-    { id: "school_sub", label: "Branding & License Renewal", roles: ["super_admin", "admin"] },
+    {
+      id: "school_sub",
+      label: isOwner ? "Schools & Subscriptions" : "Subscription Notice",
+      roles: ["super_admin", "admin"],
+    },
   ];
   return all.filter((item) => item.roles.includes(role));
 }
 
 function renderNav() {
   const nav = document.getElementById("nav-menu");
+  if (!nav) return;
   const items = navItemsForSession();
   if (!items.some((i) => i.id === state.activeTab)) {
     state.activeTab = items[0]?.id || "overview";
@@ -287,7 +324,7 @@ function renderNav() {
   nav.querySelectorAll(".nav-item").forEach((btn) => {
     btn.addEventListener("click", async () => {
       state.activeTab = btn.getAttribute("data-tab");
-      document.getElementById("sidebar").classList.remove("open");
+      document.getElementById("sidebar")?.classList.remove("open");
       renderNav();
       await renderActiveSection();
     });
@@ -306,7 +343,7 @@ async function loadPortalData() {
   }
 
   const schools = await apiRequest("/schools");
-  if (state.session?.user?.is_super_admin) {
+  if (isSuperAdminSession()) {
     state.ownerSchools = schools;
     state.school =
       schools.find((item) => item.id === state.session.school?.id) ||
@@ -344,14 +381,15 @@ async function loadPortalData() {
   if (["admin", "vp"].includes(role)) {
     state.auditLogs = await apiRequest("/audit-logs?limit=60");
   }
- state.notices = await apiRequest("/notices");
-  if (role === "super_admin" || state.session?.user?.is_super_admin) {
+  state.notices = await apiRequest("/notices");
+  if (role === "super_admin" || isSuperAdminSession()) {
     state.ownerSchools = await apiRequest("/schools");
   }
 }
 
 function renderKpis() {
   const strip = document.getElementById("kpi-strip");
+  if (!strip) return;
   if (state.session?.mode === "student_parent") {
     strip.innerHTML = `
       <div class="kpi-card"><small>Admission No.</small><strong>${state.session.student.admission_number}</strong></div>
@@ -362,7 +400,7 @@ function renderKpis() {
     return;
   }
 
-  if (state.session?.user?.is_super_admin && state.activeTab === "owner_console") {
+  if (isSuperAdminSession() && state.activeTab === "owner_console") {
     const totalSchools = state.ownerSchools.length;
     const activeLicenses = state.ownerSchools.filter((s) => s.license_status === "ACTIVE").length;
     const expiringSoon = state.ownerSchools.filter(
@@ -428,7 +466,7 @@ async function openReportCardModal(studentId) {
           ${sc.logo_data ? `<img src="${sc.logo_data}" alt="School Logo" />` : "<span>SCHOOL LOGO</span>"}
         </div>
         <div class="rc-header-center">
-          <h2>${sc.name || "AL-HILAL MODEL ACADEMY"}</h2>
+          <h2>${sc.name || DEFAULT_SCHOOL_NAME.toUpperCase()}</h2>
           <p>${sc.motto || ""}</p>
           <p>${sc.address || ""} • ${sc.phone || ""}</p>
           <p><strong>TERMINAL STUDENT REPORT CARD</strong></p>
@@ -542,6 +580,11 @@ async function openReportCardModal(studentId) {
 
 // --- Super Admin / Owner Console ---
 function renderOwnerConsoleSection(outlet) {
+  if (!isSuperAdminSession()) {
+    renderSchoolSubSection(outlet);
+    return;
+  }
+
   const ownerPanel = document.getElementById("owner-console-panel");
   if (ownerPanel) {
     ownerPanel.classList.add("hidden");
@@ -566,18 +609,18 @@ function renderOwnerConsoleSection(outlet) {
               ${sc.logo_data ? `<img src="${sc.logo_data}" alt="logo" class="owner-mini-logo" />` : ""}
               <div>
                 <strong>${sc.name}</strong><br />
-                <small class="muted">${sc.code} • ${sc.current_session} (${sc.current_term})</small>
+                <small class="muted">${sc.school_code || sc.code || ""} • ${sc.current_session} (${sc.current_term})</small>
               </div>
             </div>
           </td>
-          <td>${formatSchoolPrice(sc)}</td>
+          <td>${formatSchoolPrice(sc)} · <span>${formatSubscriptionDate(sc)}</span></td>
           <td>
             <span class="status-pill ${pillClass}">${status}</span>
             ${daysLeft !== null ? `<div class="muted">${Math.max(daysLeft, 0)} days left</div>` : ""}
           </td>
           <td>
             <button type="button" class="btn btn-sm btn-secondary" data-owner-renew="${sc.id}" data-days="365">+365d Renew</button>
-            <button type="button" class="btn btn-sm btn-ghost" data-owner-brand="${sc.id}">Edit Branding</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-owner-brand="${sc.id}">Edit School</button>
           </td>
         </tr>
       `;
@@ -588,15 +631,15 @@ function renderOwnerConsoleSection(outlet) {
     <div class="owner-panel rise-in">
       <div class="owner-toolbar">
         <div>
-          <h2 style="margin:0;">Platform Owner Console — Multi-School Provisioning &amp; Licensing</h2>
-          <p class="muted" style="margin:0.2rem 0 0;">Create new schools with custom logos, school codes, admin PINs, and NGN or USD annual pricing.</p>
+          <h2 style="margin:0;">Super Admin Console — Schools &amp; Subscription Control</h2>
+          <p class="muted" style="margin:0.2rem 0 0;">Only Super Admin can create, edit schools, and manage or renew subscriptions.</p>
         </div>
         <span class="status-pill status-active">SUPER ADMIN</span>
       </div>
 
       <form id="owner-create-school-form" class="form-grid-3">
         <div class="field"><label>School Code</label><input type="text" id="ow-code" placeholder="AL-NOOR" required /></div>
-        <div class="field"><label>School Name</label><input type="text" id="ow-name" placeholder="Al-Noor International Academy" required /></div>
+        <div class="field"><label>School Name</label><input type="text" id="ow-name" placeholder="Al-Hilal Model Academy" required /></div>
         <div class="field"><label>Motto</label><input type="text" id="ow-motto" placeholder="Knowledge & Character" /></div>
         <div class="field"><label>Address</label><input type="text" id="ow-addr" placeholder="Zaria, Kaduna State" /></div>
         <div class="field"><label>Phone</label><input type="text" id="ow-phone" placeholder="080..." /></div>
@@ -622,7 +665,7 @@ function renderOwnerConsoleSection(outlet) {
       <div class="panel-header"><h3>All Provisioned Schools (${state.ownerSchools.length})</h3></div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>School</th><th>Annual Plan</th><th>License Status</th><th>Owner Controls</th></tr></thead>
+          <thead><tr><th>School</th><th>Subscription Amount &amp; Date</th><th>License Status</th><th>Super Admin Controls</th></tr></thead>
           <tbody>${rows || `<tr><td colspan="4">No schools provisioned yet.</td></tr>`}</tbody>
         </table>
       </div>
@@ -633,10 +676,12 @@ function renderOwnerConsoleSection(outlet) {
     e.preventDefault();
     try {
       const logoData = await readImageAsDataUrl(document.getElementById("ow-logo"));
+      const code = document.getElementById("ow-code").value.trim().toUpperCase();
       await apiRequest("/schools", {
         method: "POST",
         body: {
-          code: document.getElementById("ow-code").value.trim().toUpperCase(),
+          school_code: code,
+          code,
           name: document.getElementById("ow-name").value.trim(),
           motto: document.getElementById("ow-motto").value.trim() || null,
           address: document.getElementById("ow-addr").value.trim() || null,
@@ -646,6 +691,7 @@ function renderOwnerConsoleSection(outlet) {
           annual_price_ngn: Number(document.getElementById("ow-ngn").value || 300000),
           annual_price_usd: Number(document.getElementById("ow-usd").value || 300),
           license_days: Number(document.getElementById("ow-days").value || 365),
+          admin_name: document.getElementById("ow-admin-name").value.trim(),
           admin_full_name: document.getElementById("ow-admin-name").value.trim(),
           admin_pin: document.getElementById("ow-admin-pin").value.trim(),
           logo_data: logoData,
@@ -691,7 +737,7 @@ function renderOwnerConsoleSection(outlet) {
       if (!sc) return;
 
       openModal({
-        title: `Edit School Branding — ${sc.name}`,
+        title: `Edit School & Subscription — ${sc.name}`,
         html: `
           <form id="owner-edit-brand-form" class="form-grid-2">
             <div class="field"><label>School Name</label><input type="text" id="ob-name" value="${sc.name || ""}" required /></div>
@@ -700,8 +746,10 @@ function renderOwnerConsoleSection(outlet) {
             <div class="field"><label>Phone</label><input type="text" id="ob-phone" value="${sc.phone || ""}" /></div>
             <div class="field"><label>Session</label><input type="text" id="ob-sess" value="${sc.current_session || "2026/2027"}" /></div>
             <div class="field"><label>Term</label><input type="text" id="ob-term" value="${sc.current_term || "First Term"}" /></div>
+            <div class="field"><label>Annual Price (NGN ₦)</label><input type="number" id="ob-ngn" value="${Number(sc.annual_price_ngn || 300000)}" /></div>
+            <div class="field"><label>Add Subscription Days</label><input type="number" id="ob-days" value="0" min="0" /></div>
             <div class="field" style="grid-column:1 / -1;"><label>Replace School Logo</label><input type="file" id="ob-logo" accept="image/*" /></div>
-            <div class="field" style="grid-column:1 / -1;"><button type="submit" class="btn btn-primary btn-block">Save School Branding</button></div>
+            <div class="field" style="grid-column:1 / -1;"><button type="submit" class="btn btn-primary btn-block">Save School &amp; Subscription</button></div>
           </form>
         `,
       });
@@ -720,8 +768,21 @@ function renderOwnerConsoleSection(outlet) {
           };
           if (logoData) body.logo_data = logoData;
           await apiRequest(`/schools/${schoolId}/branding`, { method: "PUT", body });
+
+          const addDays = Number(document.getElementById("ob-days").value || 0);
+          const nextNgn = Number(document.getElementById("ob-ngn").value);
+          if (addDays > 0 || nextNgn !== Number(sc.annual_price_ngn || 300000)) {
+            await apiRequest(`/schools/${schoolId}/subscription`, {
+              method: "POST",
+              body: {
+                annual_price_ngn: Number.isFinite(nextNgn) ? nextNgn : undefined,
+                add_days: addDays,
+              },
+            });
+          }
+
           closeModal();
-          showToast("School branding updated.");
+          showToast("School and subscription updated.");
           await loadPortalData();
           updateTopbarAndSubscription();
           renderOwnerConsoleSection(outlet);
@@ -737,6 +798,7 @@ function renderOwnerConsoleSection(outlet) {
 async function renderActiveSection() {
   renderKpis();
   const outlet = document.getElementById("section-outlet");
+  if (!outlet) return;
 
   if (state.session?.mode === "student_parent") {
     await renderStudentParentSection(outlet);
@@ -786,7 +848,7 @@ function renderOverviewSection(outlet) {
   outlet.innerHTML = `
     <div class="panel-card rise-in">
       <div class="panel-header">
-        <h2>${state.school?.name || "Al-Hilal Complete School Portal"} — Command Center</h2>
+        <h2>${state.school?.name || DEFAULT_SCHOOL_NAME} — Command Center</h2>
         <span class="status-pill status-active">${state.session.user.role.toUpperCase()}</span>
       </div>
       <p class="muted">Use the navigation menu on the left to switch across dedicated sections for Admin, VP, Teacher, Bursar, and Student/Parent workflows.</p>
@@ -896,8 +958,8 @@ function renderAdminControlSection(outlet) {
       }
     });
   });
-}
-const pinSchoolId =
+
+  const pinSchoolId =
     state.school?.id ||
     state.session?.school_id ||
     state.session?.user?.school_id ||
@@ -915,7 +977,7 @@ const pinSchoolId =
   pinCard.style.marginTop = "1.25rem";
   pinCard.innerHTML = `
     <div class="panel-header">
-      <h3>Result & CBT PIN Management</h3>
+      <h3>Result &amp; CBT PIN Management</h3>
       <span class="status-pill status-active">ADMIN / OWNER</span>
     </div>
     <p class="muted">Generate Result and CBT PINs, activate or deactivate access by class or whole school, and print student PIN slips.</p>
@@ -927,7 +989,7 @@ const pinSchoolId =
       <div class="field">
         <label for="pin-type-select">PIN Type</label>
         <select id="pin-type-select">
-          <option value="both">Result & CBT PINs</option>
+          <option value="both">Result &amp; CBT PINs</option>
           <option value="result">Result PIN Only</option>
           <option value="cbt">CBT PIN Only</option>
         </select>
@@ -946,7 +1008,10 @@ const pinSchoolId =
     </div>
     <div id="pin-slips-preview" style="margin-top:1rem;"></div>
   `;
-  
+
+  if (outlet) {
+    outlet.appendChild(pinCard);
+  }
 
   const getPinScope = () => {
     const rawClass = document.getElementById("pin-class-select")?.value || "";
@@ -1049,10 +1114,8 @@ const pinSchoolId =
       showToast(err.message, "error");
     }
   });
+}
 
-if (outlet) {
-    outlet.appendChild(pinCard);
-  }
 function renderStudentsSection(outlet) {
   const classOptions = state.classes.map((c) => `<option value="${c.id}">${c.name}</option>`).join("");
   const rows = state.students
@@ -1145,7 +1208,7 @@ function renderStudentsSection(outlet) {
 }
 
 function renderGateAndClassroomSection(outlet) {
-  const isAdmin = state.session.user.role === "admin";
+  const isAdmin = state.session.user.role === "admin" || isSuperAdminSession();
   const staffOptions = state.staff.map((u) => `<option value="${u.id}">${u.full_name} (${u.role})</option>`).join("");
   const classOptions = state.classes.map((c) => `<option value="${c.id}">${c.name}</option>`).join("");
   const subjectOptions = state.subjects.map((s) => `<option value="${s.id}">${s.name}</option>`).join("");
@@ -1323,7 +1386,7 @@ function renderGateAndClassroomSection(outlet) {
 function renderTimetableAndNotesSection(outlet) {
   const classOptions = state.classes.map((c) => `<option value="${c.id}">${c.name}</option>`).join("");
   const subjectOptions = state.subjects.map((s) => `<option value="${s.id}">${s.name}</option>`).join("");
-  const isVpOrAdmin = ["vp", "admin"].includes(state.session.user.role);
+  const isVpOrAdmin = ["vp", "admin"].includes(state.session.user.role) || isSuperAdminSession();
 
   const ttRows = state.timetable
     .map(
@@ -1443,7 +1506,7 @@ function renderTimetableAndNotesSection(outlet) {
 }
 
 function renderCbtSection(outlet) {
-  const isAdmin = state.session.user.role === "admin";
+  const isAdmin = state.session.user.role === "admin" || isSuperAdminSession();
   const classOptions = state.classes.map((c) => `<option value="${c.id}">${c.name}</option>`).join("");
   const subjectOptions = state.subjects.map((s) => `<option value="${s.id}">${s.name}</option>`).join("");
   const testOptions = state.cbtTests.map((t) => `<option value="${t.id}">${t.title} (${t.question_count} Qs)</option>`).join("");
@@ -1820,12 +1883,48 @@ function renderVpConductSection(outlet) {
 
 function renderSchoolSubSection(outlet) {
   const s = state.school || {};
+  const isOwner = isSuperAdminSession();
+  const statusLabel = (s.license_status || "ACTIVE").toUpperCase();
+  const expiryLabel = formatSubscriptionDate(s);
+  const amountLabel = formatSchoolPrice(s);
   const defaultRenewAmt =
     s.billing_currency === "NGN" ? Number(s.annual_price_ngn || 300000) : Number(s.annual_price_usd || 300);
 
+  if (!isOwner) {
+    outlet.innerHTML = `
+      <div class="panel-card rise-in">
+        <div class="panel-header">
+          <h3>Subscription Notice (Read-Only)</h3>
+          <span class="status-pill ${statusLabel === "EXPIRED" || statusLabel === "SUSPENDED" ? "status-inactive" : "status-active"}">${statusLabel}</span>
+        </div>
+        <p class="muted">
+          School: <strong>${s.name || DEFAULT_SCHOOL_NAME}</strong> · Plan: <strong>${s.subscription_plan || "ANNUAL"}</strong>
+        </p>
+        <div class="form-grid-3" style="margin-top:0.75rem;">
+          <div class="panel-card" style="padding:0.85rem;">
+            <small class="muted">Subscription Status</small>
+            <div style="margin-top:0.25rem;"><strong>${statusLabel}</strong></div>
+          </div>
+          <div class="panel-card" style="padding:0.85rem;">
+            <small class="muted">Subscription / Renewal Date</small>
+            <div style="margin-top:0.25rem;"><strong>${expiryLabel}</strong></div>
+          </div>
+          <div class="panel-card" style="padding:0.85rem;">
+            <small class="muted">Subscription Amount</small>
+            <div style="margin-top:0.25rem;"><strong>${amountLabel}</strong></div>
+          </div>
+        </div>
+        <p class="muted" style="margin-top:0.85rem;">
+          Subscription editing, license renewal, and school record changes are handled exclusively by <strong>Super Admin</strong>.
+        </p>
+      </div>
+    `;
+    return;
+  }
+
   outlet.innerHTML = `
     <div class="panel-card rise-in">
-      <div class="panel-header"><h3>Self-Service School Branding, Logo &amp; Term Settings</h3></div>
+      <div class="panel-header"><h3>Super Admin: School Identity, Logo &amp; Term Settings</h3></div>
       <form id="branding-form" class="form-grid-2">
         <div class="field"><label>School Name</label><input type="text" id="br-name" value="${s.name || ""}" /></div>
         <div class="field"><label>Motto</label><input type="text" id="br-motto" value="${s.motto || ""}" /></div>
@@ -1835,17 +1934,17 @@ function renderSchoolSubSection(outlet) {
         <div class="field"><label>Term</label><input type="text" id="br-term" value="${s.current_term || "First Term"}" /></div>
         <div class="field"><label>Resumption Date</label><input type="text" id="br-res" value="${s.resumption_date || ""}" /></div>
         <div class="field"><label>Upload School Logo</label><input type="file" id="br-logo" accept="image/*" /></div>
-        <div class="field"><button type="submit" class="btn btn-primary">Save School Branding</button></div>
+        <div class="field"><button type="submit" class="btn btn-primary">Save School Details</button></div>
       </form>
     </div>
 
     <div class="panel-card rise-in">
-      <div class="panel-header"><h3>Subscription &amp; License Renewal (${formatSchoolPrice(s)})</h3></div>
+      <div class="panel-header"><h3>Super Admin: Subscription &amp; License Renewal (${amountLabel})</h3></div>
       <p class="muted">
         Current Plan: <strong>${s.subscription_plan || "Annual Pro"}</strong> •
-        Configured Annual Rate: <strong>${formatSchoolPrice(s)}</strong> •
-        Status: <strong>${s.license_status || "ACTIVE"}</strong>
-        ${s.license_expires_at ? ` • Expires: <strong>${new Date(s.license_expires_at).toLocaleDateString()}</strong>` : ""}
+        Subscription Amount: <strong>${amountLabel}</strong> •
+        Status: <strong>${statusLabel}</strong> •
+        Subscription Date: <strong>${expiryLabel}</strong>
       </p>
       <form id="sub-renew-form" class="form-grid-3">
         <div class="field">
@@ -1858,7 +1957,7 @@ function renderSchoolSubSection(outlet) {
         </div>
         <div class="field"><label>Payment Amount (${s.billing_currency || "NGN"})</label><input type="number" id="sub-amt" value="${defaultRenewAmt}" required /></div>
         <div class="field"><label>Payment Reference / Teller</label><input type="text" id="sub-ref" placeholder="TRF-2026-..." /></div>
-        <div class="field"><label>&nbsp;</label><button type="submit" class="btn btn-primary">Complete Self-Service Renewal</button></div>
+        <div class="field"><label>&nbsp;</label><button type="submit" class="btn btn-primary">Save Subscription Renewal</button></div>
       </form>
     </div>
   `;
@@ -1878,7 +1977,7 @@ function renderSchoolSubSection(outlet) {
       };
       if (logoData) body.logo_data = logoData;
       await apiRequest(`/schools/${s.id}/branding`, { method: "PUT", body });
-      showToast("School branding updated.");
+      showToast("School details updated.");
       await loadPortalData();
       updateTopbarAndSubscription();
       renderSchoolSubSection(outlet);
@@ -1888,32 +1987,34 @@ function renderSchoolSubSection(outlet) {
   });
 
   document.getElementById("sub-renew-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  try {
-    const referenceCode = document.getElementById("sub-ref")?.value.trim() || "";
+    e.preventDefault();
+    try {
+      const referenceCode = document.getElementById("sub-ref")?.value.trim() || "";
+      const paymentAmount = Number(document.getElementById("sub-amt")?.value || defaultRenewAmt);
 
-    await apiRequest(`/schools/${s.id}/subscription/renew`, {
-      method: "POST",
-      body: {
-        days_to_add: Number(document.getElementById("sub-days").value),
-        payment_method: "bank_transfer",
-        reference_code: referenceCode || null,
-        notes: null,
-      },
-    });
+      await apiRequest(`/schools/${s.id}/subscription`, {
+        method: "POST",
+        body: {
+          add_days: Number(document.getElementById("sub-days").value),
+          payment_amount: paymentAmount,
+          payment_method: "bank_transfer",
+          reference_code: referenceCode || null,
+          notes: null,
+        },
+      });
 
-    showToast("Subscription renewed and license extended.");
-    await loadPortalData();
-    updateTopbarAndSubscription();
-    renderSchoolSubSection(outlet);
-  } catch (err) {
-    showToast(err.message, "error");
-  }
-});
+      showToast("Subscription renewed and license extended.");
+      await loadPortalData();
+      updateTopbarAndSubscription();
+      renderSchoolSubSection(outlet);
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
 }
 
 async function renderStudentParentSection(outlet) {
-  const st = state.session.student;
+  const st = state.session?.student || {};
   const testsHtml = (state.cbtTests || [])
     .map(
       (t) => `
@@ -1933,26 +2034,35 @@ async function renderStudentParentSection(outlet) {
         <h3>Official Student Report Card</h3>
         <button type="button" id="stu-open-rc" class="btn btn-primary">View / Print / Export CSV</button>
       </div>
-      <p class="muted">Student: <strong>${st.full_name}</strong> · Admission No: <strong>${st.admission_number}</strong></p>
+      <p class="muted">Student: <strong>${st.full_name || "Student"}</strong> · Admission No: <strong>${st.admission_number || "-"}</strong></p>
     </div>
 
     <div class="panel-card rise-in">
       <div class="panel-header"><h3>Available Active &amp; Unlocked CBT Exams</h3></div>
-      ${testsHtml || "<p class=\"muted\">No active, unlocked CBT exam available for your class right now.</p>"}
+      ${testsHtml || `<p class="muted">No active, unlocked CBT exam available for your class right now.</p>`}
     </div>
   `;
 
-  document.getElementById("stu-open-rc").addEventListener("click", () => openReportCardModal(st.id));
+  document.getElementById("stu-open-rc")?.addEventListener("click", () => {
+    if (!st.id) {
+      showToast("Student ID missing from session.", "error");
+      return;
+    }
+    openReportCardModal(st.id).catch((err) => showToast(err.message, "error"));
+  });
 
   outlet.querySelectorAll("[data-take-cbt]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const testId = Number(btn.getAttribute("data-take-cbt"));
-      const testItem = (state.cbtTests || []).find((item) => item.id === testId);
-      if (!testItem) return;
+      const testItem = (state.cbtTests || []).find((item) => Number(item.id) === testId);
+      if (!testItem) {
+        showToast("Selected CBT test was not found.", "error");
+        return;
+      }
 
-      const schoolCode = state.session?.school?.code || state.school?.code || "";
+      const schoolCode = state.session?.school?.school_code || state.session?.school?.code || state.school?.school_code || state.school?.code || "";
       const schoolId =
-        state.session?.student?.school_id || state.session?.school?.id || state.school?.id || null;
+        st.school_id || state.session?.school?.id || state.school?.id || null;
 
       openModal({
         title: `CBT PIN Verification — ${testItem.title}`,
@@ -2041,7 +2151,7 @@ async function renderStudentParentSection(outlet) {
 
           document
             .getElementById("student-cbt-submit-form")
-            .addEventListener("submit", async (submitEv) => {
+            ?.addEventListener("submit", async (submitEv) => {
               submitEv.preventDefault();
               const answers = questions.map((q) => {
                 const checked = document.querySelector(`input[name="cbt_q_${q.id}"]:checked`);
@@ -2074,9 +2184,9 @@ async function renderStudentParentSection(outlet) {
 
 // --- Boot & Event Listeners ---
 async function enterPortal() {
-  document.getElementById("auth-view").classList.add("hidden");
-  document.getElementById("portal-shell").classList.remove("hidden");
-  if (state.session?.user?.is_super_admin || state.session?.user?.role === "super_admin") {
+  document.getElementById("auth-view")?.classList.add("hidden");
+  document.getElementById("portal-shell")?.classList.remove("hidden");
+  if (isSuperAdminSession()) {
     state.activeTab = "owner_console";
   }
   updateTopbarAndSubscription();
@@ -2100,11 +2210,12 @@ document.addEventListener("DOMContentLoaded", async () => {
       document.querySelectorAll(".tab-pill").forEach((t) => t.classList.remove("active"));
       tab.classList.add("active");
       const mode = tab.getAttribute("data-auth-mode");
-      document.getElementById("staff-login-form").classList.toggle("hidden", mode !== "staff");
-      document.getElementById("student-login-form").classList.toggle("hidden", mode !== "student");
+      document.getElementById("staff-login-form")?.classList.toggle("hidden", mode !== "staff");
+      document.getElementById("student-login-form")?.classList.toggle("hidden", mode !== "student");
     });
   });
-document.getElementById("staff-login-form").addEventListener("submit", async (e) => {
+
+  document.getElementById("staff-login-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     try {
       state.session = await loginStaff({
@@ -2119,7 +2230,7 @@ document.getElementById("staff-login-form").addEventListener("submit", async (e)
     }
   });
 
-  document.getElementById("student-login-form").addEventListener("submit", async (e) => {
+  document.getElementById("student-login-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     try {
       state.session = await loginStudentParent({
@@ -2134,24 +2245,24 @@ document.getElementById("staff-login-form").addEventListener("submit", async (e)
     }
   });
 
-  document.getElementById("logout-btn").addEventListener("click", () => {
+ document.getElementById("logout-btn")?.addEventListener("click", () => {
     clearSession();
     state.session = null;
     state.activeTab = "overview";
-    document.getElementById("portal-shell").classList.add("hidden");
-    document.getElementById("auth-view").classList.remove("hidden");
+    document.getElementById("portal-shell")?.classList.add("hidden");
+    document.getElementById("auth-view")?.classList.remove("hidden");
   });
 
-  document.getElementById("sidebar-toggle").addEventListener("click", () => {
-    document.getElementById("sidebar").classList.toggle("open");
+  document.getElementById("sidebar-toggle")?.addEventListener("click", () => {
+    document.getElementById("sidebar")?.classList.toggle("open");
   });
 
-  document.getElementById("modal-close-btn").addEventListener("click", closeModal);
-  document.getElementById("modal-backdrop").addEventListener("click", (e) => {
+  document.getElementById("modal-close-btn")?.addEventListener("click", closeModal);
+  document.getElementById("modal-backdrop")?.addEventListener("click", (e) => {
     if (e.target.id === "modal-backdrop") closeModal();
   });
-  document.getElementById("modal-print-btn").addEventListener("click", () => window.print());
-  document.getElementById("modal-csv-btn").addEventListener("click", () => {
+  document.getElementById("modal-print-btn")?.addEventListener("click", () => window.print());
+  document.getElementById("modal-csv-btn")?.addEventListener("click", () => {
     exportCsv(state.latestCsvRows, state.latestCsvFilename);
   });
 

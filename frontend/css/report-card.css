@@ -59,6 +59,11 @@
   object-fit: cover;
 }
 
+.rc-header .rc-media-box img {
+  object-fit: contain;
+  padding: 4px;
+}
+
 .rc-info-strip {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
@@ -168,7 +173,8 @@
     visibility: visible;
   }
 
-  .no-print {
+  .no-print,
+  #modal-title {
     display: none !important;
   }
 

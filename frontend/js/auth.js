@@ -38,10 +38,16 @@ export function clearSession() {
 }
 
 export async function loginStaff({ school_code, identifier, pin_or_password }) {
+  const cleanCode = (school_code || "").trim().toUpperCase();
+  const cleanIdentifier = (identifier || "").trim();
   const res = await apiRequest("/auth/login", {
     method: "POST",
     auth: false,
-    body: { school_code, identifier, pin_or_password },
+    body: {
+      school_code: cleanCode,
+      identifier: cleanIdentifier,
+      pin_or_password,
+    },
   });
   const session = {
     mode: "staff",
@@ -54,10 +60,17 @@ export async function loginStaff({ school_code, identifier, pin_or_password }) {
 }
 
 export async function loginStudentParent({ school_code, admission_number, result_pin }) {
+  const cleanCode = (school_code || "").trim().toUpperCase();
+  const cleanAdmission = (admission_number || "").trim();
+  const cleanPin = typeof result_pin === "string" ? result_pin.trim() || null : result_pin || null;
   const res = await apiRequest("/auth/student-portal", {
     method: "POST",
     auth: false,
-    body: { school_code, admission_number, result_pin },
+    body: {
+      school_code: cleanCode,
+      admission_number: cleanAdmission,
+      result_pin: cleanPin,
+    },
   });
   const session = {
     mode: "student_parent",

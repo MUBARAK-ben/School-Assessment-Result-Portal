@@ -337,7 +337,7 @@ body {
   margin: 0 auto;
 }
 
-/* Subscription Reminder & Self-Service Renewal Banner */
+/* Subscription Reminder & Read-Only Notice Banner */
 .subscription-banner {
   background: var(--warning-bg);
   border: 1px solid #f59e0b;
@@ -375,7 +375,7 @@ body {
   flex-wrap: wrap;
 }
 
-/* Super Admin / Owner Panel */
+/* Super Admin Panel */
 .owner-panel {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -533,6 +533,10 @@ th {
   border-bottom: 1px solid var(--border);
   padding-bottom: 0.85rem;
   margin-bottom: 1rem;
+}
+
+.modal-body {
+  display: block;
 }
 
 .modal-actions {

@@ -968,7 +968,6 @@ const pinSchoolId =
       const res = await generatePins(scope);
       showToast(res.message || `Generated PINs (${res.updated ?? "done"}).`);
       await loadPortalData();
-      renderAdminControlSection(outlet);
     } catch (err) {
       showToast(err.message, "error");
     }
@@ -983,7 +982,6 @@ const pinSchoolId =
       await togglePins(payload);
       showToast(label);
       await loadPortalData();
-      renderAdminControlSection(outlet);
     } catch (err) {
       showToast(err.message, "error");
     }

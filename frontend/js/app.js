@@ -1733,24 +1733,28 @@ function renderSchoolSubSection(outlet) {
   });
 
   document.getElementById("sub-renew-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    try {
-      await apiRequest(`/schools/${s.id}/subscription`, {
-        method: "POST",
-        body: {
-          add_days: Number(document.getElementById("sub-days").value),
-          payment_amount: Number(document.getElementById("sub-amt").value),
-          payment_reference: document.getElementById("sub-ref").value || null,
-        },
-      });
-      showToast("Subscription renewed and license extended.");
-      await loadPortalData();
-      updateTopbarAndSubscription();
-      renderSchoolSubSection(outlet);
-    } catch (err) {
-      showToast(err.message, "error");
-    }
-  });
+  e.preventDefault();
+  try {
+    const referenceCode = document.getElementById("sub-ref")?.value.trim() || "";
+
+    await apiRequest(`/schools/${s.id}/subscription/renew`, {
+      method: "POST",
+      body: {
+        days_to_add: Number(document.getElementById("sub-days").value),
+        payment_method: "bank_transfer",
+        reference_code: referenceCode || null,
+        notes: null,
+      },
+    });
+
+    showToast("Subscription renewed and license extended.");
+    await loadPortalData();
+    updateTopbarAndSubscription();
+    renderSchoolSubSection(outlet);
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+});
 }
 
 async function renderStudentParentSection(outlet) {

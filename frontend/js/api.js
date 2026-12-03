@@ -48,3 +48,26 @@ export async function apiRequest(path, { method = "GET", body = null, auth = tru
 
   return data;
 }
+export function generatePins(payload) {
+  return apiRequest("/pins/generate", {
+    method: "POST",
+    body: payload,
+  });
+}
+
+export function togglePins(payload) {
+  return apiRequest("/pins/toggle", {
+    method: "POST",
+    body: payload,
+  });
+}
+
+export function fetchPinSlips(schoolId, classId = null) {
+  const params = new URLSearchParams({ school_id: String(schoolId) });
+  if (classId !== null && classId !== undefined && classId !== "") {
+    params.set("class_id", String(classId));
+  }
+  return apiRequest(`/pins/slips?${params.toString()}`, {
+    method: "GET",
+  });
+}

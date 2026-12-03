@@ -1,4 +1,4 @@
-import { apiRequest } from "./api.js";
+import { apiRequest, generatePins, togglePins, fetchPinSlips } from "./api.js";
 import {
   clearSession,
   loadSession,
@@ -897,6 +897,160 @@ function renderAdminControlSection(outlet) {
     });
   });
 }
+const pinSchoolId =
+    state.school?.id ||
+    state.session?.school_id ||
+    state.session?.user?.school_id ||
+    null;
+
+  const pinClassOptions = [
+    `<option value="">All Classes (Whole School)</option>`,
+    ...(state.classes || []).map(
+      (c) => `<option value="${c.id}">${c.name || c.class_name || `Class #${c.id}`}</option>`
+    ),
+  ].join("");
+
+  const pinCard = document.createElement("div");
+  pinCard.className = "panel-card rise-in";
+  pinCard.style.marginTop = "1.25rem";
+  pinCard.innerHTML = `
+    <div class="panel-header">
+      <h3>Result & CBT PIN Management</h3>
+      <span class="status-pill status-active">ADMIN / OWNER</span>
+    </div>
+    <p class="muted">Generate Result and CBT PINs, activate or deactivate access by class or whole school, and print student PIN slips.</p>
+    <div class="form-grid-3">
+      <div class="field">
+        <label for="pin-class-select">Target Scope</label>
+        <select id="pin-class-select">${pinClassOptions}</select>
+      </div>
+      <div class="field">
+        <label for="pin-type-select">PIN Type</label>
+        <select id="pin-type-select">
+          <option value="both">Result & CBT PINs</option>
+          <option value="result">Result PIN Only</option>
+          <option value="cbt">CBT PIN Only</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>&nbsp;</label>
+        <button type="button" id="btn-generate-pins" class="btn btn-primary">Generate PINs</button>
+      </div>
+    </div>
+    <div style="display:flex; flex-wrap:wrap; gap:0.6rem; margin-top:1rem;">
+      <button type="button" id="btn-result-on" class="btn btn-sm btn-ghost">Activate Result PINs</button>
+      <button type="button" id="btn-result-off" class="btn btn-sm btn-ghost">Deactivate Result PINs</button>
+      <button type="button" id="btn-cbt-on" class="btn btn-sm btn-ghost">Activate CBT PINs</button>
+      <button type="button" id="btn-cbt-off" class="btn btn-sm btn-ghost">Deactivate CBT PINs</button>
+      <button type="button" id="btn-print-slips" class="btn btn-sm btn-primary">Print PIN Slips</button>
+    </div>
+    <div id="pin-slips-preview" style="margin-top:1rem;"></div>
+  `;
+  outlet.appendChild(pinCard);
+
+  const getPinScope = () => {
+    const rawClass = document.getElementById("pin-class-select")?.value || "";
+    const pinType = document.getElementById("pin-type-select")?.value || "both";
+    return {
+      school_id: pinSchoolId,
+      class_id: rawClass ? Number(rawClass) : null,
+      target: pinType,
+    };
+  };
+
+  document.getElementById("btn-generate-pins")?.addEventListener("click", async () => {
+    const scope = getPinScope();
+    if (!scope.school_id) {
+      showToast("School ID not found in current session.", "error");
+      return;
+    }
+    try {
+      const res = await generatePins(scope);
+      showToast(res.message || `Generated PINs (${res.updated ?? "done"}).`);
+      await loadPortalData();
+      renderAdminControlSection(outlet);
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+
+  const runPinToggle = async (payload, label) => {
+    if (!payload.school_id) {
+      showToast("School ID not found in current session.", "error");
+      return;
+    }
+    try {
+      await togglePins(payload);
+      showToast(label);
+      await loadPortalData();
+      renderAdminControlSection(outlet);
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+
+  document.getElementById("btn-result-on")?.addEventListener("click", () => {
+    const { school_id, class_id } = getPinScope();
+    runPinToggle({ school_id, class_id, result_pin_active: true }, "Result PINs activated.");
+  });
+
+  document.getElementById("btn-result-off")?.addEventListener("click", () => {
+    const { school_id, class_id } = getPinScope();
+    runPinToggle({ school_id, class_id, result_pin_active: false }, "Result PINs deactivated.");
+  });
+
+  document.getElementById("btn-cbt-on")?.addEventListener("click", () => {
+    const { school_id, class_id } = getPinScope();
+    runPinToggle({ school_id, class_id, cbt_pin_active: true }, "CBT PINs activated.");
+  });
+
+  document.getElementById("btn-cbt-off")?.addEventListener("click", () => {
+    const { school_id, class_id } = getPinScope();
+    runPinToggle({ school_id, class_id, cbt_pin_active: false }, "CBT PINs deactivated.");
+  });
+
+  document.getElementById("btn-print-slips")?.addEventListener("click", async () => {
+    const { school_id, class_id } = getPinScope();
+    if (!school_id) {
+      showToast("School ID not found in current session.", "error");
+      return;
+    }
+    try {
+      const data = await fetchPinSlips(school_id, class_id);
+      const slips = Array.isArray(data) ? data : (data.slips || data.students || []);
+      const slipHtml = `
+        <div id="printable-pin-slips" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:0.75rem;">
+          ${slips.map((s) => `
+            <div class="panel-card" style="padding:0.85rem; border:1px dashed var(--border, #cbd5e1);">
+              <div><strong>${s.full_name || s.student_name || "Student"}</strong></div>
+              <div class="muted" style="font-size:0.85rem;">Adm No: ${s.admission_number || "-"} | Class: ${s.class_name || s.class_id || "-"}</div>
+              <div style="margin-top:0.5rem; font-size:0.9rem;">
+                <div>Result PIN: <code>${s.result_pin || "-"}</code> (${s.result_pin_active ? "Active" : "Inactive"})</div>
+                <div>CBT PIN: <code>${s.cbt_pin || "-"}</code> (${s.cbt_pin_active ? "Active" : "Inactive"})</div>
+              </div>
+            </div>
+          `).join("") || `<p class="muted">No PIN slips returned for this selection.</p>`}
+        </div>
+        <div style="margin-top:0.75rem;">
+          <button type="button" id="btn-trigger-window-print" class="btn btn-sm btn-primary">Print Slips Now</button>
+        </div>
+      `;
+      if (typeof openModal === "function") {
+        openModal({
+          title: "Printable Student PIN Slips",
+          html: slipHtml,
+        });
+      } else {
+        const preview = document.getElementById("pin-slips-preview");
+        if (preview) preview.innerHTML = slipHtml;
+      }
+      document.getElementById("btn-trigger-window-print")?.addEventListener("click", () => {
+        window.print();
+      });
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
 
 function renderStudentsSection(outlet) {
   const classOptions = state.classes.map((c) => `<option value="${c.id}">${c.name}</option>`).join("");

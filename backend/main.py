@@ -4,10 +4,10 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Optional
 from urllib.parse import quote
-
-from fastapi import Depends, FastAPI, HTTPException, Query, status
+import string
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
@@ -124,7 +124,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
+app.include_router(pin_router)
 
 @app.on_event("startup")
 def on_startup():
@@ -446,6 +446,131 @@ def student_portal_access(payload: StudentPortalLoginRequest, db: Session = Depe
         },
     }
 
+import string
+from fastapi import APIRouter
+from pydantic import BaseModel, Field
+
+pin_router = APIRouter(prefix="/api/pins", tags=["Result & CBT PINs"])
+
+
+class PinGeneratePayload(BaseModel):
+    school_id: int
+    class_id: Optional[int] = None
+    student_ids: Optional[list[int]] = None
+    target: str = Field(default="both", pattern="^(result|cbt|both)$")
+    only_missing: bool = True
+    pin_length: int = Field(default=8, ge=6, le=16)
+
+
+class PinTogglePayload(BaseModel):
+    school_id: int
+    class_id: Optional[int] = None
+    student_ids: Optional[list[int]] = None
+    result_pin_active: Optional[bool] = None
+    cbt_pin_active: Optional[bool] = None
+
+
+def _make_pin(length: int = 8) -> str:
+    clean = "".join(c for c in (string.ascii_uppercase + string.digits) if c not in {"O", "0", "I", "1"})
+    return "".join(secrets.choice(clean) for _ in range(length))
+
+
+def _check_school_scope(current_user, school_id: int) -> None:
+    role = (getattr(current_user, "role", "") or "").lower()
+    if role in {"super_admin", "platform_owner"}:
+        return
+    user_school_id = getattr(current_user, "school_id", None)
+    if user_school_id is not None and int(user_school_id) != int(school_id):
+        raise HTTPException(status_code=403, detail="Access denied for this school.")
+
+
+def _target_students(db: Session, school_id: int, class_id: Optional[int], student_ids: Optional[list[int]]):
+    q = db.query(Student).filter(Student.school_id == school_id)
+    if class_id is not None:
+        q = q.filter(Student.class_id == class_id)
+    if student_ids:
+        q = q.filter(Student.id.in_(student_ids))
+    return q.all()
+
+
+@pin_router.post("/generate")
+def generate_student_pins(
+    payload: PinGeneratePayload,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    require_roles(current_user, ["school_admin", "super_admin", "platform_owner", "admin", "owner"])
+    _check_school_scope(current_user, payload.school_id)
+
+    students = _target_students(db, payload.school_id, payload.class_id, payload.student_ids)
+    updated = 0
+    for s in students:
+        changed = False
+        if payload.target in {"result", "both"} and (not payload.only_missing or not s.result_pin):
+            s.result_pin = _make_pin(payload.pin_length)
+            changed = True
+        if payload.target in {"cbt", "both"} and (not payload.only_missing or not s.cbt_pin):
+            s.cbt_pin = _make_pin(payload.pin_length)
+            changed = True
+        if changed:
+            updated += 1
+
+    db.commit()
+    return {"status": "ok", "matched": len(students), "updated": updated}
+
+
+@pin_router.post("/toggle")
+def toggle_student_pins(
+    payload: PinTogglePayload,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    require_roles(current_user, ["school_admin", "super_admin", "platform_owner", "admin", "owner"])
+    _check_school_scope(current_user, payload.school_id)
+
+    if payload.result_pin_active is None and payload.cbt_pin_active is None:
+        raise HTTPException(status_code=400, detail="Specify result_pin_active and/or cbt_pin_active.")
+
+    students = _target_students(db, payload.school_id, payload.class_id, payload.student_ids)
+    for s in students:
+        if payload.result_pin_active is not None:
+            s.result_pin_active = payload.result_pin_active
+        if payload.cbt_pin_active is not None:
+            s.cbt_pin_active = payload.cbt_pin_active
+
+    db.commit()
+    return {
+        "status": "ok",
+        "updated": len(students),
+        "result_pin_active": payload.result_pin_active,
+        "cbt_pin_active": payload.cbt_pin_active,
+    }
+
+
+@pin_router.get("/slips")
+def list_pin_slips(
+    school_id: int,
+    class_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    require_roles(current_user, ["school_admin", "super_admin", "platform_owner", "admin", "owner"])
+    _check_school_scope(current_user, school_id)
+
+    students = _target_students(db, school_id, class_id, None)
+    return [
+        {
+            "id": s.id,
+            "full_name": s.full_name,
+            "admission_number": s.admission_number,
+            "class_id": s.class_id,
+            "result_pin": s.result_pin,
+            "result_pin_active": bool(s.result_pin_active),
+            "cbt_pin": s.cbt_pin,
+            "cbt_pin_active": bool(s.cbt_pin_active),
+        }
+        for s in students
+    ]
 
 # --- Super Admin / Owner Overview & Branding Lock ---
 @app.get("/api/owner/overview")

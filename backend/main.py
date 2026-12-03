@@ -1,3 +1,4 @@
+import json
 import os
 import secrets
 import string
@@ -87,9 +88,21 @@ from schemas import (
 )
 
 DEFAULT_SCHOOL_NAME = "Al-Hilal Model Academy"
+BASE_DIR = Path(__file__).resolve().parent
+BILLING_CONFIG_PATH = BASE_DIR / "platform_billing_details.json"
+
+DEFAULT_BILLING_DETAILS = {
+    "company_name": "Katheer Tech Limited",
+    "bank_name": "Update Bank Name (Super Admin)",
+    "account_name": "Katheer Tech Limited",
+    "account_number": "0000000000",
+    "payment_note": "Use your School Code as the transfer narration and send receipt to Super Admin for instant renewal.",
+    "support_contact": "Katheer Tech Limited Support",
+    "updated_at": None,
+}
 
 
-# --- Owner & Subscription Schemas ---
+# --- Owner, Billing & Subscription Schemas ---
 class OwnerBrandingUpdateRequest(BaseModel):
     name: Optional[str] = None
     school_code: Optional[str] = None
@@ -117,9 +130,18 @@ class SelfServiceRenewalRequest(BaseModel):
     notes: Optional[str] = None
 
 
+class PlatformBillingDetailsUpdateRequest(BaseModel):
+    company_name: Optional[str] = None
+    bank_name: Optional[str] = None
+    account_name: Optional[str] = None
+    account_number: Optional[str] = None
+    payment_note: Optional[str] = None
+    support_contact: Optional[str] = None
+
+
 app = FastAPI(
     title="Katheer Complete School Portal API",
-    version="2.1.0",
+    version="2.2.0",
     description="Multi-school academic, CBT, Bursar, gate & classroom tracking, VP oversight, report card, and Super Admin subscription backend.",
 )
 
@@ -135,9 +157,28 @@ app.add_middleware(
 @app.on_event("startup")
 def on_startup():
     init_db(hash_secret)
+    if not BILLING_CONFIG_PATH.exists():
+        save_platform_billing_details(DEFAULT_BILLING_DETAILS)
 
 
 # --- Helpers ---
+def load_platform_billing_details() -> dict:
+    if BILLING_CONFIG_PATH.exists():
+        try:
+            data = json.loads(BILLING_CONFIG_PATH.read_text(encoding="utf-8"))
+            merged = {**DEFAULT_BILLING_DETAILS, **data}
+            return merged
+        except Exception:
+            return dict(DEFAULT_BILLING_DETAILS)
+    return dict(DEFAULT_BILLING_DETAILS)
+
+
+def save_platform_billing_details(data: dict) -> dict:
+    clean = {**DEFAULT_BILLING_DETAILS, **data}
+    BILLING_CONFIG_PATH.write_text(json.dumps(clean, indent=2, ensure_ascii=False), encoding="utf-8")
+    return clean
+
+
 def now_wat_date() -> str:
     return (datetime.utcnow() + timedelta(hours=1)).strftime("%Y-%m-%d")
 
@@ -161,7 +202,25 @@ def target_school_id(
     if current_user.role == "super_admin" and requested_school_id:
         resolve_school_or_404(db, requested_school_id)
         return requested_school_id
+    if not current_user.school_id:
+        raise HTTPException(status_code=400, detail="User is not assigned to a school.")
     return current_user.school_id
+
+
+def ensure_active_subscription(school: School, current_user: Optional[User] = None) -> None:
+    if current_user and (current_user.role or "").lower() == "super_admin":
+        return
+    status_val = (school.license_status or "ACTIVE").upper()
+    if not school.is_active or status_val == "SUSPENDED":
+        raise HTTPException(
+            status_code=403,
+            detail="School subscription is currently SUSPENDED. Check Subscription Notice for payment details.",
+        )
+    if school.license_expires_at and school.license_expires_at <= datetime.utcnow():
+        raise HTTPException(
+            status_code=403,
+            detail="School subscription has EXPIRED. Check Subscription Notice for renewal payment details.",
+        )
 
 
 def compute_grade_and_remark(total: Decimal) -> tuple[str, str]:
@@ -242,17 +301,18 @@ def build_subscription_summary(school: School, reminder_window_days: int = 30) -
     formatted_amount = format_currency(Decimal(str(subscription_amount)), school)
     date_label = expires_at.strftime("%Y-%m-%d") if expires_at else "Not set"
     school_display_name = school.name or DEFAULT_SCHOOL_NAME
+    billing_details = load_platform_billing_details()
 
     if computed_status == "SUSPENDED":
         reminder_message = (
             f"Subscription Notice ({school_display_name}): Status is SUSPENDED. "
             f"Renewal/Expiry Date: {date_label}. Subscription Amount: {formatted_amount}. "
-            f"Contact Katheer Tech Limited / Super Admin."
+            f"Pay using the account details below and contact Katheer Tech Limited / Super Admin."
         )
     elif is_expired:
         reminder_message = (
             f"Subscription Notice ({school_display_name}): Status is EXPIRED on {date_label}. "
-            f"Subscription Amount: {formatted_amount}. Contact Super Admin to renew."
+            f"Subscription Amount: {formatted_amount}. Pay using the account details below to renew."
         )
     elif is_expiring_soon and expires_at is not None:
         reminder_message = (
@@ -282,6 +342,7 @@ def build_subscription_summary(school: School, reminder_window_days: int = 30) -
         "is_expired": is_expired,
         "reminder_message": reminder_message,
         "read_only_for_school_admin": True,
+        "billing_details": billing_details,
     }
 
 
@@ -317,6 +378,7 @@ def serialize_school(s: School) -> dict:
         "is_expiring_soon": sub["is_expiring_soon"],
         "is_expired": sub["is_expired"],
         "reminder_message": sub["reminder_message"],
+        "billing_details": sub["billing_details"],
         "whatsapp_reminder_template": s.whatsapp_reminder_template,
         "sms_reminder_template": s.sms_reminder_template,
         "is_active": s.is_active,
@@ -364,6 +426,45 @@ def get_public_school_info(school_code: str, db: Session = Depends(get_db)):
     }
 
 
+# --- Platform Billing / Payment Account Details (Super Admin Editable) ---
+@app.get("/api/billing-details")
+def get_platform_billing_details(
+    current_user: User = Depends(get_current_user),
+):
+    return {
+        **load_platform_billing_details(),
+        "can_edit": (current_user.role or "").lower() == "super_admin",
+    }
+
+
+@app.put("/api/billing-details")
+@app.put("/api/owner/billing-details")
+def update_platform_billing_details(
+    payload: PlatformBillingDetailsUpdateRequest,
+    current_user: User = Depends(require_roles(["super_admin"])),
+    db: Session = Depends(get_db),
+):
+    current = load_platform_billing_details()
+    updates = payload.model_dump(exclude_unset=True)
+    for k, v in updates.items():
+        if v is not None:
+            current[k] = v.strip() if isinstance(v, str) else v
+    current["updated_at"] = datetime.utcnow().isoformat()
+    saved = save_platform_billing_details(current)
+
+    log_audit(
+        db,
+        current_user.school_id,
+        current_user,
+        "UPDATE_BILLING_DETAILS",
+        "PlatformBilling",
+        None,
+        f"Updated payment account details ({saved.get('bank_name')} - {saved.get('account_number')})",
+    )
+    db.commit()
+    return {**saved, "can_edit": True}
+
+
 # --- Authentication ---
 @app.post("/api/auth/login")
 def staff_login(payload: StaffLoginRequest, db: Session = Depends(get_db)):
@@ -400,7 +501,7 @@ def staff_login(payload: StaffLoginRequest, db: Session = Depends(get_db)):
         raise HTTPException(status_code=401, detail="Invalid PIN or password.")
 
     user.last_login_at = datetime.utcnow()
-    log_audit(db, school.id, user, "LOGIN", "User", user.id, f"Role {user.role} logged in.")
+    log_audit(db, school.id, user, "LOGIN", "User", user.id, f"Role {user.role} ({user.full_name}) logged in.")
     db.commit()
 
     token = create_access_token({"user_id": user.id, "school_id": school.id, "role": user.role})
@@ -419,6 +520,24 @@ def staff_login(payload: StaffLoginRequest, db: Session = Depends(get_db)):
     }
 
 
+@app.post("/api/auth/logout")
+def staff_logout(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    log_audit(
+        db,
+        current_user.school_id,
+        current_user,
+        "LOGOUT",
+        "User",
+        current_user.id,
+        f"Role {current_user.role} ({current_user.full_name}) logged out.",
+    )
+    db.commit()
+    return {"status": "ok"}
+
+
 @app.post("/api/auth/student-portal")
 def student_portal_access(payload: StudentPortalLoginRequest, db: Session = Depends(get_db)):
     school = (
@@ -428,6 +547,8 @@ def student_portal_access(payload: StudentPortalLoginRequest, db: Session = Depe
     )
     if not school:
         raise HTTPException(status_code=404, detail="Invalid school code.")
+
+    ensure_active_subscription(school)
 
     student = (
         db.query(Student)
@@ -442,11 +563,10 @@ def student_portal_access(payload: StudentPortalLoginRequest, db: Session = Depe
     if student.lifecycle_status == "INACTIVE":
         raise HTTPException(status_code=403, detail="This student record is currently deactivated.")
 
-    if student.result_pin and payload.result_pin:
-        if student.result_pin.strip() != payload.result_pin.strip():
-            raise HTTPException(status_code=401, detail="Invalid result PIN.")
     if not student.result_pin_active:
         raise HTTPException(status_code=403, detail="Result PIN is currently inactive.")
+    if not student.result_pin or not payload.result_pin or student.result_pin.strip() != payload.result_pin.strip():
+        raise HTTPException(status_code=401, detail="Invalid result PIN.")
 
     token = create_access_token(
         {
@@ -489,20 +609,22 @@ def student_portal_access(payload: StudentPortalLoginRequest, db: Session = Depe
     }
 
 
+# --- Result & CBT PINs Router ---
 pin_router = APIRouter(prefix="/api/pins", tags=["Result & CBT PINs"])
 
 
 class PinGeneratePayload(BaseModel):
-    school_id: int
+    school_id: Optional[int] = None
     class_id: Optional[int] = None
     student_ids: Optional[list[int]] = None
     target: str = Field(default="both", pattern="^(result|cbt|both)$")
-    only_missing: bool = True
+    only_missing: bool = False
+    activate: bool = True
     pin_length: int = Field(default=8, ge=6, le=16)
 
 
 class PinTogglePayload(BaseModel):
-    school_id: int
+    school_id: Optional[int] = None
     class_id: Optional[int] = None
     student_ids: Optional[list[int]] = None
     result_pin_active: Optional[bool] = None
@@ -514,13 +636,18 @@ def _make_pin(length: int = 8) -> str:
     return "".join(secrets.choice(clean) for _ in range(length))
 
 
-def _check_school_scope(current_user, school_id: int) -> None:
+def _resolve_pin_school_id(current_user: User, db: Session, requested_school_id: Optional[int]) -> int:
     role = (getattr(current_user, "role", "") or "").lower()
-    if role in {"super_admin", "platform_owner"}:
-        return
+    if role in {"super_admin", "platform_owner"} and requested_school_id:
+        resolve_school_or_404(db, requested_school_id)
+        return int(requested_school_id)
     user_school_id = getattr(current_user, "school_id", None)
-    if user_school_id is not None and int(user_school_id) != int(school_id):
+    if requested_school_id and user_school_id is not None and int(user_school_id) != int(requested_school_id):
         raise HTTPException(status_code=403, detail="Access denied for this school.")
+    sid = requested_school_id or user_school_id
+    if not sid:
+        raise HTTPException(status_code=400, detail="Valid school_id is required.")
+    return int(sid)
 
 
 def _target_students(db: Session, school_id: int, class_id: Optional[int], student_ids: Optional[list[int]]):
@@ -537,70 +664,131 @@ def generate_student_pins(
     payload: PinGeneratePayload,
     db: Session = Depends(get_db),
     current_user: User = Depends(
-        require_roles(["school_admin", "super_admin", "platform_owner", "admin", "owner"])
+        require_roles(["school_admin", "super_admin", "platform_owner", "admin", "owner", "vp", "bursar"])
     ),
 ):
-    _check_school_scope(current_user, payload.school_id)
-    students = _target_students(db, payload.school_id, payload.class_id, payload.student_ids)
+    sid = _resolve_pin_school_id(current_user, db, payload.school_id)
+    school = resolve_school_or_404(db, sid)
+    ensure_active_subscription(school, current_user)
+
+    students = _target_students(db, sid, payload.class_id, payload.student_ids)
+    if not students:
+        return {
+            "status": "ok",
+            "matched": 0,
+            "updated": 0,
+            "message": "No students found in the selected scope.",
+        }
+
     updated = 0
     for s in students:
         changed = False
         if payload.target in ("result", "both") and (not payload.only_missing or not s.result_pin):
             s.result_pin = _make_pin(payload.pin_length)
+            if payload.activate:
+                s.result_pin_active = True
             changed = True
         if payload.target in ("cbt", "both") and (not payload.only_missing or not s.cbt_pin):
             s.cbt_pin = _make_pin(payload.pin_length)
+            if payload.activate:
+                s.cbt_pin_active = True
             changed = True
         if changed:
             updated += 1
+
+    log_audit(
+        db,
+        sid,
+        current_user,
+        "GENERATE_PINS",
+        "StudentPin",
+        payload.class_id or "ALL",
+        f"Generated {payload.target.upper()} PINs for {updated}/{len(students)} student(s)",
+    )
     db.commit()
-    return {"status": "ok", "matched": len(students), "updated": updated}
+    return {
+        "status": "ok",
+        "matched": len(students),
+        "updated": updated,
+        "message": f"Generated {payload.target.upper()} PINs for {updated} student(s).",
+    }
+
 
 @pin_router.post("/toggle")
 def toggle_student_pins(
     payload: PinTogglePayload,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(
+        require_roles(["school_admin", "super_admin", "platform_owner", "admin", "owner", "vp", "bursar"])
+    ),
 ):
-    require_roles(current_user, ["school_admin", "super_admin", "platform_owner", "admin", "owner"])
-    _check_school_scope(current_user, payload.school_id)
+    sid = _resolve_pin_school_id(current_user, db, payload.school_id)
+    school = resolve_school_or_404(db, sid)
+    ensure_active_subscription(school, current_user)
 
     if payload.result_pin_active is None and payload.cbt_pin_active is None:
         raise HTTPException(status_code=400, detail="Specify result_pin_active and/or cbt_pin_active.")
 
-    students = _target_students(db, payload.school_id, payload.class_id, payload.student_ids)
+    students = _target_students(db, sid, payload.class_id, payload.student_ids)
+    if not students:
+        return {
+            "status": "ok",
+            "matched": 0,
+            "updated": 0,
+            "result_pin_active": payload.result_pin_active,
+            "cbt_pin_active": payload.cbt_pin_active,
+            "message": "No students found in the selected scope.",
+        }
+
     for s in students:
         if payload.result_pin_active is not None:
+            if payload.result_pin_active and not s.result_pin:
+                s.result_pin = _make_pin(8)
             s.result_pin_active = payload.result_pin_active
         if payload.cbt_pin_active is not None:
+            if payload.cbt_pin_active and not s.cbt_pin:
+                s.cbt_pin = _make_pin(8)
             s.cbt_pin_active = payload.cbt_pin_active
 
+    log_audit(
+        db,
+        sid,
+        current_user,
+        "TOGGLE_PINS",
+        "StudentPin",
+        payload.class_id or "ALL",
+        f"Updated PIN states for {len(students)} student(s) (result={payload.result_pin_active}, cbt={payload.cbt_pin_active})",
+    )
     db.commit()
     return {
         "status": "ok",
+        "matched": len(students),
         "updated": len(students),
         "result_pin_active": payload.result_pin_active,
         "cbt_pin_active": payload.cbt_pin_active,
+        "message": f"Updated PIN status for {len(students)} student(s).",
     }
 
 
 @pin_router.get("/slips")
 def list_pin_slips(
-    school_id: int,
+    school_id: Optional[int] = None,
     class_id: Optional[int] = None,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_user),
+    current_user: User = Depends(
+        require_roles(["school_admin", "super_admin", "platform_owner", "admin", "owner", "vp", "bursar"])
+    ),
 ):
-    require_roles(current_user, ["school_admin", "super_admin", "platform_owner", "admin", "owner"])
-    _check_school_scope(current_user, school_id)
-
-    students = _target_students(db, school_id, class_id, None)
+    sid = _resolve_pin_school_id(current_user, db, school_id)
+    students = _target_students(db, sid, class_id, None)
+    classes_map = {c.id: c.name for c in db.query(SchoolClass).filter(SchoolClass.school_id == sid).all()}
     return [
         {
             "id": s.id,
             "full_name": s.full_name,
             "admission_number": s.admission_number,
             "class_id": s.class_id,
+            "class_name": classes_map.get(s.class_id, "Unassigned"),
             "result_pin": s.result_pin,
             "result_pin_active": bool(s.result_pin_active),
             "cbt_pin": s.cbt_pin,
@@ -638,6 +826,7 @@ def owner_overview(
             "expired_schools": expired_count,
             "suspended_schools": suspended_count,
         },
+        "billing_details": load_platform_billing_details(),
         "schools": [
             {
                 **item,
@@ -714,6 +903,7 @@ def update_school_term_settings(
 ):
     sid = target_school_id(current_user, db, school_id)
     school = resolve_school_or_404(db, sid)
+    ensure_active_subscription(school, current_user)
     updates = payload.model_dump(exclude_unset=True)
     for field, value in updates.items():
         setattr(school, field, value)
@@ -915,12 +1105,10 @@ def list_staff(
     db: Session = Depends(get_db),
 ):
     sid = target_school_id(current_user, db, school_id)
-    rows = (
-        db.query(User)
-        .filter(User.school_id == sid, User.is_deleted.is_(False))
-        .order_by(User.id.asc())
-        .all()
-    )
+    q = db.query(User).filter(User.school_id == sid, User.is_deleted.is_(False))
+    if (current_user.role or "").lower() != "super_admin":
+        q = q.filter(User.role != "super_admin")
+    rows = q.order_by(User.id.asc()).all()
     return [
         {
             "id": u.id,
@@ -944,7 +1132,10 @@ def create_staff(
     db: Session = Depends(get_db),
 ):
     sid = target_school_id(current_user, db, payload.school_id)
-    resolve_school_or_404(db, sid)
+    school = resolve_school_or_404(db, sid)
+    ensure_active_subscription(school, current_user)
+    if (payload.role or "").lower() == "super_admin" and (current_user.role or "").lower() != "super_admin":
+        raise HTTPException(status_code=403, detail="Only Super Admin can create Super Admin accounts.")
     pin = payload.custom_pin_code.strip()
 
     user = User(
@@ -988,6 +1179,8 @@ def update_staff(
         raise HTTPException(status_code=404, detail="Staff member not found.")
     if current_user.role != "super_admin" and user.school_id != current_user.school_id:
         raise HTTPException(status_code=403, detail="Cross-school access denied.")
+    if (user.role or "").lower() == "super_admin" and (current_user.role or "").lower() != "super_admin":
+        raise HTTPException(status_code=403, detail="Only Super Admin can modify Super Admin accounts.")
 
     updates = payload.model_dump(exclude_unset=True)
     if "custom_pin_code" in updates and updates["custom_pin_code"]:
@@ -1015,6 +1208,8 @@ def delete_staff(
         raise HTTPException(status_code=404, detail="Staff member not found.")
     if current_user.role != "super_admin" and user.school_id != current_user.school_id:
         raise HTTPException(status_code=403, detail="Cross-school access denied.")
+    if (user.role or "").lower() == "super_admin" and (current_user.role or "").lower() != "super_admin":
+        raise HTTPException(status_code=403, detail="Only Super Admin can delete Super Admin accounts.")
     if user.id == current_user.id:
         raise HTTPException(status_code=400, detail="You cannot delete your own active admin account.")
 
@@ -1055,6 +1250,8 @@ def create_class(
     db: Session = Depends(get_db),
 ):
     sid = target_school_id(current_user, db)
+    school = resolve_school_or_404(db, sid)
+    ensure_active_subscription(school, current_user)
     cls = SchoolClass(
         school_id=sid,
         name=payload.name.strip(),
@@ -1096,6 +1293,8 @@ def create_subject(
     db: Session = Depends(get_db),
 ):
     sid = target_school_id(current_user, db)
+    school = resolve_school_or_404(db, sid)
+    ensure_active_subscription(school, current_user)
     subj = Subject(
         school_id=sid,
         class_id=payload.class_id,
@@ -1160,6 +1359,7 @@ def enroll_student(
 ):
     sid = target_school_id(current_user, db)
     school = resolve_school_or_404(db, sid)
+    ensure_active_subscription(school, current_user)
     adm = payload.admission_number.strip()
 
     if db.query(Student).filter(Student.school_id == sid, Student.admission_number == adm).first():
@@ -1177,7 +1377,7 @@ def enroll_student(
         parent_phone=payload.parent_phone,
         parent_whatsapp=payload.parent_whatsapp or payload.parent_phone,
         parent_email=payload.parent_email,
-        result_pin=payload.result_pin or secrets.token_hex(3).upper(),
+        result_pin=payload.result_pin or _make_pin(8),
         result_pin_active=payload.result_pin_active if payload.result_pin_active is not None else False,
         cbt_pin=payload.cbt_pin,
         cbt_pin_active=payload.cbt_pin_active if payload.cbt_pin_active is not None else False,
@@ -1213,18 +1413,21 @@ def generate_student_pin(
     db: Session = Depends(get_db),
 ):
     sid = target_school_id(current_user, db)
+    school = resolve_school_or_404(db, sid)
+    ensure_active_subscription(school, current_user)
     st = db.query(Student).filter(Student.id == student_id, Student.school_id == sid).first()
     if not st:
         raise HTTPException(status_code=404, detail="Student not found.")
 
     kind = pin_type.strip().lower()
     if kind in ("result", "both"):
-        st.result_pin = secrets.token_hex(3).upper()
+        st.result_pin = _make_pin(8)
         st.result_pin_active = activate
     if kind in ("cbt", "both"):
-        st.cbt_pin = secrets.token_hex(3).upper()
+        st.cbt_pin = _make_pin(8)
         st.cbt_pin_active = activate
 
+    log_audit(db, sid, current_user, "GENERATE_STUDENT_PIN", "Student", st.id, f"Generated {kind} PIN for {st.full_name}")
     db.commit()
     db.refresh(st)
     return {
@@ -1245,15 +1448,22 @@ def set_student_pin_status(
     db: Session = Depends(get_db),
 ):
     sid = target_school_id(current_user, db)
+    school = resolve_school_or_404(db, sid)
+    ensure_active_subscription(school, current_user)
     st = db.query(Student).filter(Student.id == student_id, Student.school_id == sid).first()
     if not st:
         raise HTTPException(status_code=404, detail="Student not found.")
 
     if result_pin_active is not None:
+        if result_pin_active and not st.result_pin:
+            st.result_pin = _make_pin(8)
         st.result_pin_active = result_pin_active
     if cbt_pin_active is not None:
+        if cbt_pin_active and not st.cbt_pin:
+            st.cbt_pin = _make_pin(8)
         st.cbt_pin_active = cbt_pin_active
 
+    log_audit(db, sid, current_user, "TOGGLE_STUDENT_PIN", "Student", st.id, f"Updated PIN status for {st.full_name}")
     db.commit()
     db.refresh(st)
     return {
@@ -1273,6 +1483,8 @@ def update_student(
     db: Session = Depends(get_db),
 ):
     sid = target_school_id(current_user, db)
+    school = resolve_school_or_404(db, sid)
+    ensure_active_subscription(school, current_user)
     st = db.query(Student).filter(Student.id == student_id, Student.school_id == sid).first()
     if not st:
         raise HTTPException(status_code=404, detail="Student not found.")
@@ -1295,6 +1507,7 @@ def update_student_lifecycle(
 ):
     sid = target_school_id(current_user, db)
     school = resolve_school_or_404(db, sid)
+    ensure_active_subscription(school, current_user)
     st = db.query(Student).filter(Student.id == student_id, Student.school_id == sid).first()
     if not st:
         raise HTTPException(status_code=404, detail="Student not found.")
@@ -1373,6 +1586,7 @@ def admin_gate_sign_in_or_out(
 ):
     sid = target_school_id(current_user, db)
     school = resolve_school_or_404(db, sid)
+    ensure_active_subscription(school, current_user)
     staff = db.query(User).filter(User.id == payload.staff_user_id, User.school_id == sid, User.is_deleted.is_(False)).first()
     if not staff or not staff.is_active:
         raise HTTPException(status_code=404, detail="Active staff account not found.")
@@ -1482,6 +1696,7 @@ def enter_classroom(
 ):
     sid = target_school_id(current_user, db)
     school = resolve_school_or_404(db, sid)
+    ensure_active_subscription(school, current_user)
     date_str = payload.log_date or now_wat_date()
     time_str = now_wat_time()
 
@@ -1532,6 +1747,8 @@ def exit_classroom(
     db: Session = Depends(get_db),
 ):
     sid = target_school_id(current_user, db)
+    school = resolve_school_or_404(db, sid)
+    ensure_active_subscription(school, current_user)
     log = db.query(ClassSessionLog).filter(ClassSessionLog.id == payload.session_log_id, ClassSessionLog.school_id == sid).first()
     if not log:
         raise HTTPException(status_code=404, detail="Classroom session log not found.")
@@ -1587,6 +1804,7 @@ def create_timetable_slot(
 ):
     sid = target_school_id(current_user, db)
     school = resolve_school_or_404(db, sid)
+    ensure_active_subscription(school, current_user)
     slot = TimetableSlot(
         school_id=sid,
         class_id=payload.class_id,
@@ -1638,6 +1856,7 @@ def create_scheme_item(
 ):
     sid = target_school_id(current_user, db)
     school = resolve_school_or_404(db, sid)
+    ensure_active_subscription(school, current_user)
     item = SchemeOfWorkItem(
         school_id=sid,
         class_id=payload.class_id,
@@ -1687,6 +1906,7 @@ def submit_lesson_note(
 ):
     sid = target_school_id(current_user, db)
     school = resolve_school_or_404(db, sid)
+    ensure_active_subscription(school, current_user)
     note = LessonNote(
         school_id=sid,
         scheme_item_id=payload.scheme_item_id,
@@ -1714,6 +1934,8 @@ def vp_review_lesson_note(
     db: Session = Depends(get_db),
 ):
     sid = target_school_id(current_user, db)
+    school = resolve_school_or_404(db, sid)
+    ensure_active_subscription(school, current_user)
     note = db.query(LessonNote).filter(LessonNote.id == note_id, LessonNote.school_id == sid).first()
     if not note:
         raise HTTPException(status_code=404, detail="Lesson note not found.")
@@ -1788,6 +2010,7 @@ def create_cbt_test(
 ):
     sid = target_school_id(current_user, db)
     school = resolve_school_or_404(db, sid)
+    ensure_active_subscription(school, current_user)
     test = CbtTest(
         school_id=sid,
         class_id=payload.class_id,
@@ -1819,6 +2042,8 @@ def add_cbt_question(
     db: Session = Depends(get_db),
 ):
     sid = target_school_id(current_user, db)
+    school = resolve_school_or_404(db, sid)
+    ensure_active_subscription(school, current_user)
     test = db.query(CbtTest).filter(CbtTest.id == test_id, CbtTest.school_id == sid).first()
     if not test:
         raise HTTPException(status_code=404, detail="CBT test not found.")
@@ -1851,6 +2076,7 @@ def verify_cbt_pin(payload: CbtPinVerifyRequest, db: Session = Depends(get_db)):
     pin_value = payload.cbt_pin.strip()
 
     target_sid = payload.school_id
+    school: Optional[School] = None
     if payload.school_code and payload.school_code.strip():
         school = (
             db.query(School)
@@ -1860,15 +2086,19 @@ def verify_cbt_pin(payload: CbtPinVerifyRequest, db: Session = Depends(get_db)):
         if not school:
             raise HTTPException(status_code=404, detail="School not found.")
         target_sid = school.id
+    elif target_sid:
+        school = resolve_school_or_404(db, target_sid)
 
-    if not target_sid:
+    if not target_sid or not school:
         raise HTTPException(status_code=400, detail="school_code or school_id is required.")
+
+    ensure_active_subscription(school)
 
     student = (
         db.query(Student)
         .filter(
             Student.school_id == target_sid,
-            Student.admission_number == admission_no,
+            Student.admission_number.ilike(admission_no),
         )
         .first()
     )
@@ -1878,7 +2108,7 @@ def verify_cbt_pin(payload: CbtPinVerifyRequest, db: Session = Depends(get_db)):
     if student.lifecycle_status != "ACTIVE":
         raise HTTPException(status_code=403, detail="Student account is not active.")
 
-    if not student.cbt_pin_active or not student.cbt_pin or student.cbt_pin != pin_value:
+    if not student.cbt_pin_active or not student.cbt_pin or student.cbt_pin.strip() != pin_value:
         raise HTTPException(status_code=401, detail="Invalid or inactive CBT PIN.")
 
     tests_query = db.query(CbtTest).filter(
@@ -1979,6 +2209,8 @@ def admin_control_cbt_test(
     db: Session = Depends(get_db),
 ):
     sid = target_school_id(current_user, db)
+    school = resolve_school_or_404(db, sid)
+    ensure_active_subscription(school, current_user)
     test = db.query(CbtTest).filter(CbtTest.id == test_id, CbtTest.school_id == sid).first()
     if not test:
         raise HTTPException(status_code=404, detail="CBT test not found.")
@@ -2013,6 +2245,9 @@ def submit_cbt_attempt(
     if not test.is_active or test.is_locked:
         raise HTTPException(status_code=403, detail="This CBT test is currently locked or inactive.")
 
+    school = resolve_school_or_404(db, test.school_id)
+    ensure_active_subscription(school)
+
     student = (
         db.query(Student)
         .filter(Student.id == payload.student_id, Student.school_id == test.school_id, Student.lifecycle_status == "ACTIVE")
@@ -2020,6 +2255,8 @@ def submit_cbt_attempt(
     )
     if not student:
         raise HTTPException(status_code=403, detail="Active student account required.")
+    if not student.cbt_pin_active:
+        raise HTTPException(status_code=403, detail="Student CBT PIN is inactive.")
     if student.class_id != test.class_id:
         raise HTTPException(status_code=403, detail="This CBT test is not assigned to your class.")
 
@@ -2157,6 +2394,7 @@ def upsert_score(
 ):
     sid = target_school_id(current_user, db)
     school = resolve_school_or_404(db, sid)
+    ensure_active_subscription(school, current_user)
     sess = payload.session_label or school.current_session
     term = payload.term_label or school.current_term
 
@@ -2216,6 +2454,7 @@ def lock_or_unlock_scores(
 ):
     sid = target_school_id(current_user, db)
     school = resolve_school_or_404(db, sid)
+    ensure_active_subscription(school, current_user)
     q = db.query(StudentScore).filter(
         StudentScore.school_id == sid,
         StudentScore.class_id == payload.class_id,
@@ -2239,6 +2478,7 @@ def upsert_domains(
 ):
     sid = target_school_id(current_user, db)
     school = resolve_school_or_404(db, sid)
+    ensure_active_subscription(school, current_user)
     sess = payload.session_label or school.current_session
     term = payload.term_label or school.current_term
 
@@ -2317,6 +2557,7 @@ def create_discipline_log(
 ):
     sid = target_school_id(current_user, db)
     school = resolve_school_or_404(db, sid)
+    ensure_active_subscription(school, current_user)
     row = StudentDisciplineLog(
         school_id=sid,
         student_id=payload.student_id,
@@ -2447,6 +2688,7 @@ def create_fee_structure(
 ):
     sid = target_school_id(current_user, db)
     school = resolve_school_or_404(db, sid)
+    ensure_active_subscription(school, current_user)
     total = (
         Decimal(payload.tuition_fee)
         + Decimal(payload.exam_fee)
@@ -2480,6 +2722,7 @@ def upsert_student_fee_account(
 ):
     sid = target_school_id(current_user, db)
     school = resolve_school_or_404(db, sid)
+    ensure_active_subscription(school, current_user)
     sess = payload.session_label or school.current_session
     term = payload.term_label or school.current_term
 
@@ -2532,6 +2775,7 @@ def record_fee_payment(
 ):
     sid = target_school_id(current_user, db)
     school = resolve_school_or_404(db, sid)
+    ensure_active_subscription(school, current_user)
     sess = payload.session_label or school.current_session
     term = payload.term_label or school.current_term
 
@@ -2595,6 +2839,7 @@ def log_and_build_fee_reminder(
 ):
     sid = target_school_id(current_user, db)
     school = resolve_school_or_404(db, sid)
+    ensure_active_subscription(school, current_user)
     student = db.query(Student).filter(Student.id == payload.student_id, Student.school_id == sid).first()
     if not student:
         raise HTTPException(status_code=404, detail="Student not found.")
@@ -2844,6 +3089,8 @@ def create_notice(
     db: Session = Depends(get_db),
 ):
     sid = target_school_id(current_user, db)
+    school = resolve_school_or_404(db, sid)
+    ensure_active_subscription(school, current_user)
     n = SchoolNotice(
         school_id=sid,
         title=payload.title,
@@ -2860,21 +3107,56 @@ def create_notice(
 
 @app.get("/api/audit-logs")
 def list_audit_logs(
+    school_id: Optional[int] = None,
+    role: Optional[str] = None,
+    action: Optional[str] = None,
+    search: Optional[str] = None,
     limit: int = Query(default=100, ge=1, le=500),
-    current_user: User = Depends(require_roles(["admin", "vp"])),
+    current_user: User = Depends(require_roles(["super_admin", "admin", "vp"])),
     db: Session = Depends(get_db),
 ):
-    sid = target_school_id(current_user, db)
-    rows = (
-        db.query(AuditLog)
-        .filter(AuditLog.school_id == sid)
-        .order_by(AuditLog.id.desc())
-        .limit(limit)
-        .all()
-    )
+    caller_role = (current_user.role or "").lower()
+    query = db.query(AuditLog)
+
+    if caller_role == "super_admin":
+        # Super Admin sees ALL platform and school logs across the system (or filtered by a specific school)
+        if school_id is not None:
+            query = query.filter(AuditLog.school_id == school_id)
+    else:
+        # School Admin / VP only see their own school's logs and NEVER see super_admin actions
+        sid = target_school_id(current_user, db)
+        query = query.filter(
+            AuditLog.school_id == sid,
+            AuditLog.actor_role != "super_admin",
+        )
+
+if role and role.strip():
+        requested_role = role.strip().lower()
+        if caller_role != "super_admin" and requested_role == "super_admin":
+            return []
+        query = query.filter(AuditLog.actor_role.ilike(requested_role))
+
+    if action and action.strip():
+        query = query.filter(AuditLog.action.ilike(f"%{action.strip()}%"))
+
+    if search and search.strip():
+        term = f"%{search.strip()}%"
+        query = query.filter(
+            or_(
+                AuditLog.action.ilike(term),
+                AuditLog.details.ilike(term),
+                AuditLog.entity_type.ilike(term),
+            )
+        )
+
+    rows = query.order_by(AuditLog.id.desc()).limit(limit).all()
+    schools_map = {s.id: s.name for s in db.query(School).all()} if caller_role == "super_admin" else {}
+
     return [
         {
             "id": r.id,
+            "school_id": r.school_id,
+            "school_name": schools_map.get(r.school_id, "Platform") if caller_role == "super_admin" else None,
             "actor_role": r.actor_role,
             "action": r.action,
             "entity_type": r.entity_type,
@@ -2885,6 +3167,7 @@ def list_audit_logs(
         for r in rows
     ]
 
+
 ROOT_DIR = Path(__file__).resolve().parent.parent
 FRONTEND_DIR = ROOT_DIR / "frontend"
 
@@ -2894,10 +3177,9 @@ if (FRONTEND_DIR / "css").exists():
 if (FRONTEND_DIR / "js").exists():
     app.mount("/js", StaticFiles(directory=FRONTEND_DIR / "js"), name="js")
 
-
 @app.get("/", response_class=HTMLResponse)
 def serve_frontend():
     index_path = FRONTEND_DIR / "index.html"
     if index_path.exists():
         return FileResponse(index_path)
-    return HTMLResponse("<h1>frontend/index.html not found</h1>", status_code=404)    
+    return HTMLResponse("<h1>frontend/index.html not found</h1>", status_code=404)

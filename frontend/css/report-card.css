@@ -2,7 +2,7 @@
 .report-card-sheet {
   background: #ffffff;
   color: #0f172a;
-  border: 2px solid #14532d;
+  border: 2px solid #0b192c;
   border-radius: 10px;
   padding: 18px;
   font-size: 12px;
@@ -14,7 +14,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  border-bottom: 2px solid #14532d;
+  border-bottom: 2px solid #0b192c;
   padding-bottom: 10px;
   margin-bottom: 10px;
 }
@@ -27,7 +27,7 @@
 .rc-header-center h2 {
   margin: 0;
   font-size: 18px;
-  color: #14532d;
+  color: #0b192c;
   text-transform: uppercase;
   letter-spacing: 0.4px;
 }
@@ -68,7 +68,7 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
   gap: 6px 12px;
-  background: #f1f5f9;
+  background: #f4f7fb;
   border: 1px solid #cbd5e1;
   border-radius: 6px;
   padding: 8px 10px;
@@ -96,7 +96,7 @@
 }
 
 .rc-scores-table th {
-  background: #14532d;
+  background: #0b192c;
   color: #ffffff;
   font-weight: 700;
 }
@@ -118,8 +118,8 @@
 .rc-box h4 {
   margin: 0 0 6px;
   font-size: 11.5px;
-  color: #14532d;
-  border-bottom: 1px solid #e2e8f0;
+  color: #2563eb;
+  border-bottom: 1px solid #dbe3ef;
   padding-bottom: 3px;
 }
 

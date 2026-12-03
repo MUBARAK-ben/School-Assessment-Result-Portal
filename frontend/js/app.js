@@ -7,7 +7,7 @@ import {
   updateSessionSchool,
 } from "./auth.js";
 
-const DEFAULT_SCHOOL_NAME = "Al-Hilal Model Academy";
+const DEFAULT_SCHOOL_NAME = "Katheer School Portal";
 
 const state = {
   session: null,
@@ -142,7 +142,7 @@ function getDaysRemaining(school = {}) {
 }
 
 // --- Auth & Chrome ---
-async function hydratePublicSchool(code = "AL-HILAL") {
+async function hydratePublicSchool(code = "AMANAH") {
   const cleanCode = (code || "").trim();
   if (!cleanCode) return;
   try {
@@ -638,8 +638,8 @@ function renderOwnerConsoleSection(outlet) {
       </div>
 
       <form id="owner-create-school-form" class="form-grid-3">
-        <div class="field"><label>School Code</label><input type="text" id="ow-code" placeholder="AL-NOOR" required /></div>
-        <div class="field"><label>School Name</label><input type="text" id="ow-name" placeholder="Al-Hilal Model Academy" required /></div>
+        <div class="field"><label>School Code</label><input type="text" id="ow-code" placeholder="AMANAH" required /></div>
+        <div class="field"><label>School Name</label><input type="text" id="ow-name" placeholder="Al-Amanah Foundation School" required /></div>
         <div class="field"><label>Motto</label><input type="text" id="ow-motto" placeholder="Knowledge & Character" /></div>
         <div class="field"><label>Address</label><input type="text" id="ow-addr" placeholder="Zaria, Kaduna State" /></div>
         <div class="field"><label>Phone</label><input type="text" id="ow-phone" placeholder="080..." /></div>
@@ -1141,7 +1141,7 @@ function renderStudentsSection(outlet) {
     <div class="panel-card rise-in">
       <div class="panel-header"><h3>Enroll Student &amp; Upload Passport</h3></div>
       <form id="enroll-student-form" class="form-grid-3">
-        <div class="field"><label>Admission Number</label><input type="text" id="stu-adm" placeholder="AHL/2026/002" required /></div>
+        <div class="field"><label>Admission Number</label><input type="text" id="stu-adm" placeholder="STD/2026/002" required /></div>
         <div class="field"><label>Full Name</label><input type="text" id="stu-name" required /></div>
         <div class="field"><label>Class</label><select id="stu-class">${classOptions}</select></div>
         <div class="field"><label>Parent Name</label><input type="text" id="stu-parent" /></div>
@@ -2198,7 +2198,7 @@ async function enterPortal() {
 }
 
 document.addEventListener("DOMContentLoaded", async () => {
-  await hydratePublicSchool("AL-HILAL");
+  await hydratePublicSchool("AMANAH");
 
   const staffCodeInput = document.getElementById("login-school-code");
   const studentCodeInput = document.getElementById("student-school-code");
@@ -2245,7 +2245,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   });
 
- document.getElementById("logout-btn")?.addEventListener("click", () => {
+  document.getElementById("logout-btn")?.addEventListener("click", () => {
     clearSession();
     state.session = null;
     state.activeTab = "overview";

@@ -51,7 +51,7 @@ def init_db(hash_secret_fn):
                 phone="+234 800 000 0000",
                 email="info@alhilalacademy.edu.ng",
                 logo_data=None,  # School admin uploads logo self-service in Settings
-                primary_color="#14532d",
+                primary_color="#2563EB",
                 current_session="2026/2027",
                 current_term="First Term",
                 closing_date="2026-12-18",

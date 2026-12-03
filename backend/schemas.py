@@ -24,7 +24,7 @@ class SchoolCreateRequest(BaseModel):
     address: Optional[str] = None
     phone: Optional[str] = None
     email: Optional[str] = None
-    primary_color: str = "#14532d"
+    primary_color: str = "#2563EB"
     current_session: str = "2026/2027"
     current_term: str = "First Term"
     subscription_plan: str = "Annual Pro"
@@ -55,6 +55,42 @@ class SchoolBrandingUpdateRequest(BaseModel):
     exam_max: Optional[int] = Field(default=None, ge=0)
     whatsapp_reminder_template: Optional[str] = None
     sms_reminder_template: Optional[str] = None
+
+
+class OwnerBrandingUpdateRequest(BaseModel):
+    name: Optional[str] = None
+    school_code: Optional[str] = None
+    logo_data: Optional[str] = None
+    motto: Optional[str] = None
+    address: Optional[str] = None
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    primary_color: Optional[str] = None
+    is_active: Optional[bool] = None
+    license_status: Optional[str] = None
+
+
+class SchoolTermSettingsRequest(BaseModel):
+    current_session: Optional[str] = None
+    current_term: Optional[str] = None
+    closing_date: Optional[str] = None
+    resumption_date: Optional[str] = None
+
+
+class SelfServiceRenewalRequest(BaseModel):
+    days_to_add: int = Field(default=365, ge=1)
+    payment_method: str = "SELF_SERVICE"
+    reference_code: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class PlatformBillingDetailsUpdateRequest(BaseModel):
+    company_name: Optional[str] = None
+    bank_name: Optional[str] = None
+    account_name: Optional[str] = None
+    account_number: Optional[str] = None
+    payment_note: Optional[str] = None
+    support_contact: Optional[str] = None
 
 
 class SubscriptionUpdateRequest(BaseModel):

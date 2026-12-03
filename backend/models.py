@@ -27,7 +27,7 @@ class School(Base):
     phone = Column(String(50), nullable=True)
     email = Column(String(120), nullable=True)
     logo_data = Column(Text, nullable=True)
-    primary_color = Column(String(20), default="#14532d", nullable=False)
+    primary_color = Column(String(20), default="#2563EB", nullable=False)
     current_session = Column(String(30), default="2026/2027", nullable=False)
     current_term = Column(String(30), default="First Term", nullable=False)
     closing_date = Column(String(40), nullable=True)

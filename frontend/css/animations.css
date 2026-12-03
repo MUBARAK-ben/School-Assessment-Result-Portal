@@ -11,7 +11,7 @@
   position: absolute;
   border-radius: 50%;
   filter: blur(72px);
-  opacity: 0.25;
+  opacity: 0.22;
   will-change: transform;
   animation: orbDrift 13s ease-in-out infinite alternate;
 }
@@ -19,7 +19,7 @@
 .orb-1 {
   width: 340px;
   height: 340px;
-  background: #16a34a;
+  background: #2563eb;
   top: -80px;
   left: -80px;
 }
@@ -27,7 +27,7 @@
 .orb-2 {
   width: 300px;
   height: 300px;
-  background: #eab308;
+  background: #0b192c;
   bottom: -70px;
   right: -70px;
   animation-delay: -6s;
@@ -112,7 +112,7 @@
 .btn,
 .kpi-card,
 .nav-item {
-  transition: transform 0.18s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+  transition: transform 0.18s ease, box-shadow 0.2s ease, background-color 0.2s ease, color 0.2s ease;
 }
 
 .btn:active {
@@ -121,7 +121,7 @@
 
 .kpi-card:hover {
   transform: translateY(-3px);
-  box-shadow: 0 16px 32px -14px rgba(20, 83, 45, 0.22);
+  box-shadow: 0 16px 32px -14px rgba(37, 99, 235, 0.24);
 }
 
 .toast-stack {
@@ -135,18 +135,18 @@
 }
 
 .toast {
-  background: #0f172a;
+  background: #0b192c;
   color: #ffffff;
   padding: 0.72rem 1rem;
   border-radius: 12px;
   font-size: 0.88rem;
   font-weight: 600;
-  box-shadow: 0 12px 26px rgba(0, 0, 0, 0.22);
+  box-shadow: 0 12px 26px rgba(7, 17, 32, 0.28);
   animation: riseIn 0.26s ease both;
 }
 
 .toast.success {
-  border-left: 4px solid #22c55e;
+  border-left: 4px solid #3b82f6;
 }
 
 .toast.error {

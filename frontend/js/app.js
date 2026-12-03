@@ -946,8 +946,9 @@ const pinSchoolId =
     </div>
     <div id="pin-slips-preview" style="margin-top:1rem;"></div>
   `;
-  if (outlet) {
-  outlet.appendChild(pinCard);
+  const sectionOutlet = document.getElementById("section-outlet");
+if (sectionOutlet) {
+  sectionOutlet.appendChild(pinCard);
 }
 
   const getPinScope = () => {

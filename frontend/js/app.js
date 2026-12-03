@@ -946,10 +946,7 @@ const pinSchoolId =
     </div>
     <div id="pin-slips-preview" style="margin-top:1rem;"></div>
   `;
-  const sectionOutlet = document.getElementById("section-outlet");
-if (sectionOutlet) {
-  sectionOutlet.appendChild(pinCard);
-}
+  
 
   const getPinScope = () => {
     const rawClass = document.getElementById("pin-class-select")?.value || "";
@@ -1053,6 +1050,9 @@ if (sectionOutlet) {
     }
   });
 
+if (outlet) {
+    outlet.appendChild(pinCard);
+  }
 function renderStudentsSection(outlet) {
   const classOptions = state.classes.map((c) => `<option value="${c.id}">${c.name}</option>`).join("");
   const rows = state.students

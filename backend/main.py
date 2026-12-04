@@ -3131,27 +3131,32 @@ def list_audit_logs(
         )
 
 if role and role.strip():
-        requested_role = role.strip().lower()
-        if caller_role != "super_admin" and requested_role == "super_admin":
-            return []
-        query = query.filter(AuditLog.actor_role.ilike(requested_role))
+            requested_role = role.strip().lower()
 
-    if action and action.strip():
-        query = query.filter(AuditLog.action.ilike(f"%{action.strip()}%"))
+            if caller_role != "super_admin" and requested_role == "super_admin":
+                return []
 
-    if search and search.strip():
-        term = f"%{search.strip()}%"
-        query = query.filter(
-            or_(
-                AuditLog.action.ilike(term),
-                AuditLog.details.ilike(term),
-                AuditLog.entity_type.ilike(term),
+            query = query.filter(
+                AuditLog.actor_role.ilike(requested_role)
             )
-        )
 
-    rows = query.order_by(AuditLog.id.desc()).limit(limit).all()
-    schools_map = {s.id: s.name for s in db.query(School).all()} if caller_role == "super_admin" else {}
+        if action and action.strip():
+            query = query.filter(
+                AuditLog.action.ilike(f"%{action.strip()}%")
+            )
 
+        if search and search.strip():
+            term = f"%{search.strip()}%"
+            query = query.filter(
+                or_(
+                    AuditLog.action.ilike(term),
+                    AuditLog.details.ilike(term),
+                    AuditLog.entity_type.ilike(term),
+                )
+            )
+
+        rows = query.order_by(AuditLog.id.desc()).limit(limit).all()
+    schools_map = {s.id: s.name for s in db.query(School).all()} if caller_role == "super_admin" else {} 
     return [
         {
             "id": r.id,

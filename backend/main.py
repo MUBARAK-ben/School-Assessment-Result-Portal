@@ -3140,7 +3140,7 @@ if role and role.strip():
                 AuditLog.actor_role.ilike(requested_role)
             )
 
-        if action and action.strip():
+            if action and action.strip():
             query = query.filter(
                 AuditLog.action.ilike(f"%{action.strip()}%")
             )

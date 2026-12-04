@@ -3130,33 +3130,28 @@ def list_audit_logs(
             AuditLog.actor_role != "super_admin",
         )
 
-if role and role.strip():
-            requested_role = role.strip().lower()
+    if role and role.strip():
+        requested_role = role.strip().lower()
+        if caller_role != "super_admin" and requested_role == "super_admin":
+            return []
+        query = query.filter(AuditLog.actor_role.ilike(requested_role))
 
-            if caller_role != "super_admin" and requested_role == "super_admin":
-                return []
+    if action and action.strip():
+        query = query.filter(AuditLog.action.ilike(f"%{action.strip()}%"))
 
-            query = query.filter(
-                AuditLog.actor_role.ilike(requested_role)
+    if search and search.strip():
+        term = f"%{search.strip()}%"
+        query = query.filter(
+            or_(
+                AuditLog.action.ilike(term),
+                AuditLog.details.ilike(term),
+                AuditLog.entity_type.ilike(term),
             )
+        )
 
-        if action and action.strip():
-            query = query.filter(
-                AuditLog.action.ilike(f"%{action.strip()}%")
-            )
+    rows = query.order_by(AuditLog.id.desc()).limit(limit).all()
+    schools_map = {s.id: s.name for s in db.query(School).all()} if caller_role == "super_admin" else {}
 
-        if search and search.strip():
-            term = f"%{search.strip()}%"
-            query = query.filter(
-                or_(
-                    AuditLog.action.ilike(term),
-                    AuditLog.details.ilike(term),
-                    AuditLog.entity_type.ilike(term),
-                )
-            )
-
-        rows = query.order_by(AuditLog.id.desc()).limit(limit).all()
-    schools_map = {s.id: s.name for s in db.query(School).all()} if caller_role == "super_admin" else {} 
     return [
         {
             "id": r.id,
@@ -3170,7 +3165,7 @@ if role and role.strip():
             "created_at": r.created_at.isoformat(),
         }
         for r in rows
-    ]
+    ] 
 
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -3181,6 +3176,7 @@ if (FRONTEND_DIR / "css").exists():
 
 if (FRONTEND_DIR / "js").exists():
     app.mount("/js", StaticFiles(directory=FRONTEND_DIR / "js"), name="js")
+
 
 @app.get("/", response_class=HTMLResponse)
 def serve_frontend():

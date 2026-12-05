@@ -1062,7 +1062,17 @@ function renderAdminControlSection(outlet) {
 
   renderPinsTable();
   document.getElementById("pin-class-select")?.addEventListener("change", renderPinsTable);
-
+  const getPinScope = () => {
+    const schoolId =
+      currentUser?.school_id ||
+      window.currentSchoolId ||
+      document.getElementById("pin-school-select")?.value ||
+      document.querySelector("[data-school-id]")?.dataset.schoolId ||
+      "";
+    const rawClass = document.getElementById("pin-class-select")?.value || "";
+    const classId = rawClass && rawClass !== "all" ? rawClass : null;
+    return { school_id: schoolId, class_id: classId };
+  };
   document.getElementById("btn-generate-pins")?.addEventListener("click", async () => {
     const scope = getPinScope();
     if (!scope.school_id) {

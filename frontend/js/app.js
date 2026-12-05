@@ -1064,7 +1064,10 @@ function renderAdminControlSection(outlet) {
   document.getElementById("pin-class-select")?.addEventListener("change", renderPinsTable);
   const getPinScope = () => {
     const schoolId =
-      currentUser?.school_id ||
+      state.school?.id ||
+      state.session?.school?.id ||
+      state.session?.school_id ||
+      state.session?.user?.school_id ||
       window.currentSchoolId ||
       document.getElementById("pin-school-select")?.value ||
       document.querySelector("[data-school-id]")?.dataset.schoolId ||

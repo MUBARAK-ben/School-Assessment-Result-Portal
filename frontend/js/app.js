@@ -1006,6 +1006,7 @@ function renderAdminControlSection(outlet) {
       <button type="button" id="btn-cbt-off" class="btn btn-sm btn-ghost">Deactivate CBT PINs</button>
       <button type="button" id="btn-print-slips" class="btn btn-sm btn-primary">Print PIN Slips</button>
     </div>
+    <div id="pin-students-table-wrap"></div>
     <div id="pin-slips-preview" style="margin-top:1rem;"></div>
   `;
 
@@ -1013,15 +1014,54 @@ function renderAdminControlSection(outlet) {
     outlet.appendChild(pinCard);
   }
 
-  const getPinScope = () => {
+ const renderPinsTable = () => {
     const rawClass = document.getElementById("pin-class-select")?.value || "";
-    const pinType = document.getElementById("pin-type-select")?.value || "both";
-    return {
-      school_id: pinSchoolId,
-      class_id: rawClass ? Number(rawClass) : null,
-      target: pinType,
-    };
+    const filteredStudents = (state.students || []).filter((s) =>
+      rawClass ? String(s.class_id) === String(rawClass) : true
+    );
+
+    const tableContainer = document.getElementById("pin-students-table-wrap");
+    if (!tableContainer) return;
+
+    const rowsHtml = filteredStudents
+      .map(
+        (s) => `
+        <tr>
+          <td><strong>${s.full_name || "-"}</strong></td>
+          <td>${s.admission_number || "-"}</td>
+          <td>${s.class_name || s.class_id || "-"}</td>
+          <td><code>${s.result_pin || "Not generated"}</code></td>
+          <td><span class="status-pill ${s.result_pin_active ? "status-active" : "status-inactive"}">${s.result_pin_active ? "ACTIVE" : "INACTIVE"}</span></td>
+          <td><code>${s.cbt_pin || "Not generated"}</code></td>
+          <td><span class="status-pill ${s.cbt_pin_active ? "status-active" : "status-inactive"}">${s.cbt_pin_active ? "ACTIVE" : "INACTIVE"}</span></td>
+        </tr>`
+      )
+      .join("");
+
+    tableContainer.innerHTML = `
+      <div class="table-wrap" style="margin-top:1rem;">
+        <table>
+          <thead>
+            <tr>
+              <th>Student</th>
+              <th>Adm No</th>
+              <th>Class</th>
+              <th>Result PIN (Parent)</th>
+              <th>Result Status</th>
+              <th>CBT PIN (Exam)</th>
+              <th>CBT Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml || `<tr><td colspan="7">No students found for this filter.</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+    `;
   };
+
+  renderPinsTable();
+  document.getElementById("pin-class-select")?.addEventListener("change", renderPinsTable);
 
   document.getElementById("btn-generate-pins")?.addEventListener("click", async () => {
     const scope = getPinScope();
@@ -1032,7 +1072,7 @@ function renderAdminControlSection(outlet) {
     try {
       const res = await generatePins(scope);
       showToast(res.message || `Generated PINs (${res.updated ?? "done"}).`);
-      await loadPortalData();
+      renderPinsTable();
     } catch (err) {
       showToast(err.message, "error");
     }
@@ -1046,12 +1086,11 @@ function renderAdminControlSection(outlet) {
     try {
       await togglePins(payload);
       showToast(label);
-      await loadPortalData();
+      renderPinsTable();
     } catch (err) {
       showToast(err.message, "error");
     }
   };
-
   document.getElementById("btn-result-on")?.addEventListener("click", () => {
     const { school_id, class_id } = getPinScope();
     runPinToggle({ school_id, class_id, result_pin_active: true }, "Result PINs activated.");

@@ -921,7 +921,7 @@ def update_school_term_settings(
 # --- Multi-School Provisioning & Subscription ---
 @app.get("/api/schools")
 def list_schools(
-    current_user: User = Depends(require_roles(["super_admin", "admin"])),
+    current_user: User = Depends(require_roles(["super_admin", "admin", "vp", "bursar", "teacher"])),
     db: Session = Depends(get_db),
 ):
     if current_user.role == "super_admin":
@@ -930,7 +930,6 @@ def list_schools(
         schools = db.query(School).filter(School.id == current_user.school_id).all()
 
     return [serialize_school(s) for s in schools]
-
 
 @app.post("/api/schools", status_code=status.HTTP_201_CREATED)
 def create_school(

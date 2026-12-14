@@ -1,3 +1,4 @@
+let _isSchoolSwitchBusy = false;
 import { apiRequest, generatePins, togglePins, fetchPinSlips } from "./api.js";
 import {
   clearSession,
@@ -24,6 +25,8 @@ const state = {
   scheme: [],
   lessonNotes: [],
   cbtTests: [],
+  cbtResults: [],
+  reportCardLocks: [],
   bursar: null,
   discipline: [],
   notices: [],
@@ -40,6 +43,16 @@ function isSuperAdminSession() {
 
 function isSchoolAdminSession() {
   return state.session?.mode === "staff" && state.session?.user?.role === "admin" && !isSuperAdminSession();
+}
+
+function getActiveSchoolId() {
+  return (
+    state.school?.id ||
+    state.session?.school?.id ||
+    state.session?.school_id ||
+    state.session?.user?.school_id ||
+    null
+  );
 }
 
 // --- Toast & Modal Helpers ---
@@ -143,6 +156,9 @@ function getDaysRemaining(school = {}) {
 
 // --- Auth & Chrome ---
 async function hydratePublicSchool(code = "AMANAH") {
+  if (_isSchoolSwitchBusy) return;
+  _isSchoolSwitchBusy = true;
+  setTimeout(() => { _isSchoolSwitchBusy = false; }, 250);
   const cleanCode = (code || "").trim();
   if (!cleanCode) return;
   try {
@@ -232,6 +248,9 @@ function updateTopbarAndSubscription() {
   }
 
   const topLogo = document.getElementById("top-school-logo");
+  if (typeof syncSuperSchoolSwitcher === "function") {
+    syncSuperSchoolSwitcher();
+  }
   if (topLogo) {
     if (school.logo_data) {
       topLogo.src = school.logo_data;
@@ -362,6 +381,14 @@ async function loadPortalData() {
   if (["admin", "vp", "bursar"].includes(role)) {
     state.staff = await apiRequest("/staff");
   }
+  if (["admin", "vp", "teacher"].includes(role)) {
+    try {
+      const lockResp = await apiRequest("/report-cards/locks");
+      state.reportCardLocks = lockResp?.locks || [];
+    } catch {
+      state.reportCardLocks = [];
+    }
+  }
   if (["admin", "vp", "teacher", "bursar"].includes(role)) {
     state.gateLogs = await apiRequest("/gate-logs");
     state.classroomLogs = await apiRequest("/classroom-logs");
@@ -371,6 +398,12 @@ async function loadPortalData() {
     state.scheme = await apiRequest("/scheme-of-work");
     state.lessonNotes = await apiRequest("/lesson-notes");
     state.cbtTests = await apiRequest("/cbt/tests");
+    try {
+      const cbtResResp = await apiRequest("/cbt/results");
+      state.cbtResults = cbtResResp?.results || [];
+    } catch {
+      state.cbtResults = [];
+    }
   }
   if (["bursar", "admin", "vp"].includes(role)) {
     state.bursar = await apiRequest("/bursar/overview");
@@ -721,6 +754,7 @@ function renderOwnerConsoleSection(outlet) {
           },
         });
         showToast("School license extended by 365 days.");
+        await refreshSchoolsForSwitcher();
         await loadPortalData();
         updateTopbarAndSubscription();
         renderOwnerConsoleSection(outlet);
@@ -841,19 +875,128 @@ async function renderActiveSection() {
   }
 }
 
+
+async function handleCreateNoticeSubmit(event) {
+  event.preventDefault();
+  const titleEl = document.getElementById("notice-title-input");
+  const dateEl = document.getElementById("notice-date-input");
+  const audEl = document.getElementById("notice-audience-input");
+  const bodyEl = document.getElementById("notice-body-input");
+
+  const payload = {
+    title: (titleEl?.value || "").trim(),
+    event_date: (dateEl?.value || "").trim() || null,
+    audience: (audEl?.value || "ALL").trim().toUpperCase(),
+    body: (bodyEl?.value || "").trim(),
+  };
+
+  if (!payload.title || !payload.body) {
+    if (typeof showToast === "function") showToast("Please enter both a notice title and message.", "error");
+    return;
+  }
+
+  try {
+    const created = await apiRequest("/notices", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    if (!Array.isArray(state.notices)) state.notices = [];
+    if (created && created.id) {
+      state.notices = [created, ...state.notices.filter((item) => item.id !== created.id)];
+    } else {
+      state.notices = await apiRequest("/notices");
+    }
+    if (titleEl) titleEl.value = "";
+    if (dateEl) dateEl.value = "";
+    if (bodyEl) bodyEl.value = "";
+    if (typeof showToast === "function") showToast("Notice published to calendar & board.");
+    if (typeof renderActiveSection === "function") await renderActiveSection();
+  } catch (err) {
+    console.error("Create notice error:", err);
+    if (typeof showToast === "function") showToast(err?.message || "Failed to publish notice", "error");
+  }
+}
+
+async function deleteSchoolNotice(noticeId) {
+  if (!noticeId) return;
+  try {
+    await apiRequest(`/notices/${noticeId}`, { method: "DELETE" });
+    state.notices = (state.notices || []).filter((item) => String(item.id) !== String(noticeId));
+    if (typeof showToast === "function") showToast("Notice removed.");
+    if (typeof renderActiveSection === "function") await renderActiveSection();
+  } catch (err) {
+    console.error("Delete notice error:", err);
+    if (typeof showToast === "function") showToast(err?.message || "Failed to delete notice", "error");
+  }
+}
+
 function renderOverviewSection(outlet) {
-  const noticesHtml = (state.notices || [])
-    .map((n) => `<li><strong>${n.title}</strong> (${n.audience}): ${n.body}</li>`)
+  const role = String(state.session?.user?.role || state.session?.role || "").toLowerCase();
+  const canManageNotices =
+    ["admin", "vp", "super_admin"].includes(role) ||
+    (typeof isSuperAdminSession === "function" && isSuperAdminSession());
+
+  const sortedNotices = [...(state.notices || [])].sort((a, b) => {
+    const da = a?.event_date || "9999-12-31";
+    const db = b?.event_date || "9999-12-31";
+    if (da !== db) return da.localeCompare(db);
+    return (b?.id || 0) - (a?.id || 0);
+  });
+
+  const noticesHtml = sortedNotices
+    .map((n) => {
+      const dateBadge = n.event_date ? ` <span class="badge">Date: ${n.event_date}</span>` : "";
+      const audBadge = ` <span class="badge">${n.audience || "ALL"}</span>`;
+      const delBtn = canManageNotices
+        ? ` <button type="button" class="btn btn-sm btn-secondary" onclick="deleteSchoolNotice(${n.id})">Delete</button>`
+        : "";
+      return `<li><strong>${n.title}</strong>${audBadge}${dateBadge}${delBtn}<div>${n.body}</div></li>`;
+    })
     .join("");
+
+  const noticeFormHtml = canManageNotices
+    ? `
+      <form id="admin-notice-form" onsubmit="handleCreateNoticeSubmit(event)" class="form-grid" style="margin-bottom:16px;">
+        <div class="field">
+          <label for="notice-title-input">Notice / Event Title</label>
+          <input id="notice-title-input" type="text" placeholder="e.g., Second Term Resumption / Staff Briefing" required />
+        </div>
+        <div class="field">
+          <label for="notice-date-input">Event / Calendar Date</label>
+          <input id="notice-date-input" type="date" />
+        </div>
+        <div class="field">
+          <label for="notice-audience-input">Audience</label>
+          <select id="notice-audience-input">
+            <option value="ALL">ALL</option>
+            <option value="TEACHERS">TEACHERS</option>
+            <option value="STUDENTS">STUDENTS</option>
+            <option value="PARENTS">PARENTS</option>
+          </select>
+        </div>
+        <div class="field" style="grid-column: 1 / -1;">
+          <label for="notice-body-input">Details / Announcement</label>
+          <textarea id="notice-body-input" rows="2" placeholder="Write notice details for teachers, students, or parents..." required></textarea>
+        </div>
+        <div style="grid-column: 1 / -1;">
+          <button type="submit" class="btn btn-primary">Publish Notice</button>
+        </div>
+      </form>
+    `
+    : "";
+
   outlet.innerHTML = `
     <div class="panel-card rise-in">
       <div class="panel-header">
-        <h2>${state.school?.name || DEFAULT_SCHOOL_NAME} — Command Center</h2>
-        <span class="status-pill status-active">${state.session.user.role.toUpperCase()}</span>
+        <h2>${state.school?.name || DEFAULT_SCHOOL_NAME}</h2>
+        <span class="status-pill status-active">${(state.session?.user?.role || role || "").toUpperCase()}</span>
       </div>
       <p class="muted">Use the navigation menu on the left to switch across dedicated sections for Admin, VP, Teacher, Bursar, and Student/Parent workflows.</p>
+    </div>
+    <div class="panel-card rise-in">
       <h3>School Notices &amp; Calendar</h3>
-      <ul>${noticesHtml || `<li class="muted">No active notices posted yet.</li>`}</ul>
+      ${noticeFormHtml}
+      <ul class="notice-list">${noticesHtml || '<li class="muted">No active notices posted yet.</li>'}</ul>
     </div>
   `;
 }
@@ -874,6 +1017,36 @@ function renderAdminControlSection(outlet) {
         </td>
       </tr>`
     )
+    .join("");
+
+  const classOptionsWithAll = [
+    `<option value="">All Classes (Whole School)</option>`,
+    ...state.classes.map((c) => `<option value="${c.id}">${c.name}</option>`),
+  ].join("");
+
+  const subjectClassOptions = [
+    `<option value="">School-Wide / Default Class</option>`,
+    ...state.classes.map((c) => `<option value="${c.id}">${c.name}</option>`),
+  ].join("");
+
+  const lockMap = new Map((state.reportCardLocks || []).map((lk) => [Number(lk.student_id), lk]));
+  const lockRowsHtml = (state.students || [])
+    .map((st) => {
+      const lk = lockMap.get(Number(st.id));
+      const locked = lk ? Boolean(lk.is_locked) : Boolean(st.report_card_locked);
+      return `
+        <tr>
+          <td><strong>${st.full_name}</strong></td>
+          <td>${st.admission_number}</td>
+          <td>${st.class_name || "-"}</td>
+          <td><span class="status-pill ${locked ? "status-inactive" : "status-active"}">${locked ? "LOCKED" : "UNLOCKED"}</span></td>
+          <td>
+            <button type="button" class="btn btn-sm ${locked ? "btn-primary" : "btn-ghost"}" data-rc-lock-student="${st.id}" data-locked="${!locked}">
+              ${locked ? "Unlock Report Card" : "Lock Report Card"}
+            </button>
+          </td>
+        </tr>`;
+    })
     .join("");
 
   outlet.innerHTML = `
@@ -904,6 +1077,68 @@ function renderAdminControlSection(outlet) {
         <table>
           <thead><tr><th>Name</th><th>Role</th><th>Code</th><th>Custom PIN</th><th>Status</th><th>Actions</th></tr></thead>
           <tbody>${staffRows}</tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="panel-card rise-in">
+      <div class="panel-header"><h3>Create Classes &amp; Subjects (Single or Batch)</h3></div>
+      <div class="form-grid-2">
+        <form id="create-class-form" class="form-grid-2">
+          <div class="field"><label>Class Name</label><input type="text" id="new-cls-name" placeholder="e.g. JSS 1B" required /></div>
+          <div class="field"><label>Section</label><input type="text" id="new-cls-sec" value="JSS" /></div>
+          <div class="field"><label>Capacity</label><input type="number" id="new-cls-cap" value="40" min="1" /></div>
+          <div class="field"><label>&nbsp;</label><button type="submit" class="btn btn-secondary">Create Class</button></div>
+        </form>
+
+        <form id="create-single-subject-form" class="form-grid-2">
+          <div class="field"><label>Single Subject Name</label><input type="text" id="single-subj-name" placeholder="e.g. Basic Science" required /></div>
+          <div class="field"><label>Subject Code</label><input type="text" id="single-subj-code" placeholder="BSC101" /></div>
+          <div class="field"><label>Class</label><select id="single-subj-class">${subjectClassOptions}</select></div>
+          <div class="field"><label>&nbsp;</label><button type="submit" class="btn btn-secondary">Add Subject</button></div>
+        </form>
+      </div>
+
+      <form id="batch-subjects-form" style="margin-top:1rem;">
+        <div class="form-grid-3">
+          <div class="field"><label>Default Class for Batch</label><select id="batch-subj-class">${subjectClassOptions}</select></div>
+          <div class="field" style="grid-column: span 2;">
+            <label>Batch Subjects (One per line: Name, Code, Max Score)</label>
+            <textarea id="batch-subj-list" rows="3" placeholder="Civic Education, CIV101, 100&#10;ICT, ICT101, 100&#10;Islamic Studies, IRS101, 100" required></textarea>
+          </div>
+        </div>
+        <div style="margin-top:0.6rem;">
+          <button type="submit" class="btn btn-primary">Create Batch Subjects</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="panel-card rise-in">
+      <div class="panel-header">
+        <h3>Report Card Lock / Unlock Controls</h3>
+        <span class="status-pill status-active">ADMIN / OWNER</span>
+      </div>
+      <div class="form-grid-3">
+        <div class="field">
+          <label for="rc-lock-scope-class">Scope (Whole School or Class)</label>
+          <select id="rc-lock-scope-class">${classOptionsWithAll}</select>
+        </div>
+        <div class="field">
+          <label for="rc-lock-reason">Lock / Unlock Reason (Optional)</label>
+          <input type="text" id="rc-lock-reason" placeholder="e.g. Pending school fee clearance" />
+        </div>
+        <div class="field">
+          <label>&nbsp;</label>
+          <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+            <button type="button" id="btn-rc-lock-scope" class="btn btn-sm btn-danger">Lock Scope</button>
+            <button type="button" id="btn-rc-unlock-scope" class="btn btn-sm btn-primary">Unlock Scope</button>
+          </div>
+        </div>
+      </div>
+      <div class="table-wrap" style="margin-top:1rem;">
+        <table>
+          <thead><tr><th>Student</th><th>Adm No</th><th>Class</th><th>Report Card Status</th><th>Action</th></tr></thead>
+          <tbody>${lockRowsHtml || `<tr><td colspan="5">No students found.</td></tr>`}</tbody>
         </table>
       </div>
     </div>
@@ -959,11 +1194,131 @@ function renderAdminControlSection(outlet) {
     });
   });
 
-  const pinSchoolId =
-    state.school?.id ||
-    state.session?.school_id ||
-    state.session?.user?.school_id ||
-    null;
+  document.getElementById("create-class-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await apiRequest("/classes", {
+        method: "POST",
+        body: {
+          name: document.getElementById("new-cls-name").value.trim(),
+          section: document.getElementById("new-cls-sec").value.trim() || "JSS",
+          capacity: Number(document.getElementById("new-cls-cap").value || 40),
+        },
+      });
+      showToast("Class created.");
+      await loadPortalData();
+      renderAdminControlSection(outlet);
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+
+  document.getElementById("create-single-subject-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      const clsVal = document.getElementById("single-subj-class").value;
+      await apiRequest("/subjects", {
+        method: "POST",
+        body: {
+          name: document.getElementById("single-subj-name").value.trim(),
+          code: document.getElementById("single-subj-code").value.trim() || null,
+          class_id: clsVal ? Number(clsVal) : null,
+          max_score: 100,
+        },
+      });
+      showToast("Subject added.");
+      await loadPortalData();
+      renderAdminControlSection(outlet);
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+
+  document.getElementById("batch-subjects-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      const defaultClassId = document.getElementById("batch-subj-class").value
+        ? Number(document.getElementById("batch-subj-class").value)
+        : null;
+      const lines = document
+        .getElementById("batch-subj-list")
+        .value.split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean);
+
+      const items = lines.map((line) => {
+        const parts = line.split(",").map((p) => p.trim());
+        return {
+          name: parts[0],
+          code: parts[1] || null,
+          max_score: parts[2] ? Number(parts[2]) : 100,
+          class_id: defaultClassId,
+        };
+      });
+
+      const res = await apiRequest("/subjects/batch", {
+        method: "POST",
+        body: {
+          school_id: getActiveSchoolId(),
+          class_id: defaultClassId,
+          subjects: items,
+        },
+      });
+      showToast(`Created ${res.created_count ?? items.length} subject(s).`);
+      await loadPortalData();
+      renderAdminControlSection(outlet);
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+
+  const applyScopeLock = async (isLocked) => {
+    const rawClass = document.getElementById("rc-lock-scope-class")?.value || "";
+    const reason = document.getElementById("rc-lock-reason")?.value.trim() || null;
+    try {
+      await apiRequest("/report-cards/lock", {
+        method: "POST",
+        body: {
+          school_id: getActiveSchoolId(),
+          class_id: rawClass ? Number(rawClass) : null,
+          is_locked: isLocked,
+          reason,
+        },
+      });
+      showToast(isLocked ? "Report cards locked for selected scope." : "Report cards unlocked for selected scope.");
+      await loadPortalData();
+      renderAdminControlSection(outlet);
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+
+  document.getElementById("btn-rc-lock-scope")?.addEventListener("click", () => applyScopeLock(true));
+  document.getElementById("btn-rc-unlock-scope")?.addEventListener("click", () => applyScopeLock(false));
+
+  outlet.querySelectorAll("[data-rc-lock-student]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const studentId = Number(btn.getAttribute("data-rc-lock-student"));
+      const nextLocked = btn.getAttribute("data-locked") === "true";
+      const reason = document.getElementById("rc-lock-reason")?.value.trim() || null;
+      try {
+        await apiRequest("/report-cards/lock", {
+          method: "POST",
+          body: {
+            school_id: getActiveSchoolId(),
+            student_id: studentId,
+            is_locked: nextLocked,
+            reason,
+          },
+        });
+        showToast(nextLocked ? "Student report card locked." : "Student report card unlocked.");
+        await loadPortalData();
+        renderAdminControlSection(outlet);
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+  });
 
   const pinClassOptions = [
     `<option value="">All Classes (Whole School)</option>`,
@@ -1014,7 +1369,7 @@ function renderAdminControlSection(outlet) {
     outlet.appendChild(pinCard);
   }
 
- const renderPinsTable = () => {
+  const renderPinsTable = () => {
     const rawClass = document.getElementById("pin-class-select")?.value || "";
     const filteredStudents = (state.students || []).filter((s) =>
       rawClass ? String(s.class_id) === String(rawClass) : true
@@ -1062,20 +1417,20 @@ function renderAdminControlSection(outlet) {
 
   renderPinsTable();
   document.getElementById("pin-class-select")?.addEventListener("change", renderPinsTable);
+
   const getPinScope = () => {
     const schoolId =
-      state.school?.id ||
-      state.session?.school?.id ||
-      state.session?.school_id ||
-      state.session?.user?.school_id ||
+      getActiveSchoolId() ||
       window.currentSchoolId ||
       document.getElementById("pin-school-select")?.value ||
       document.querySelector("[data-school-id]")?.dataset.schoolId ||
       "";
     const rawClass = document.getElementById("pin-class-select")?.value || "";
     const classId = rawClass && rawClass !== "all" ? rawClass : null;
-    return { school_id: schoolId, class_id: classId };
+    const pinType = document.getElementById("pin-type-select")?.value || "both";
+    return { school_id: schoolId, class_id: classId, pin_type: pinType };
   };
+
   document.getElementById("btn-generate-pins")?.addEventListener("click", async () => {
     const scope = getPinScope();
     if (!scope.school_id) {
@@ -1085,6 +1440,7 @@ function renderAdminControlSection(outlet) {
     try {
       const res = await generatePins(scope);
       showToast(res.message || `Generated PINs (${res.updated ?? "done"}).`);
+      await loadPortalData();
       renderPinsTable();
     } catch (err) {
       showToast(err.message, "error");
@@ -1099,11 +1455,13 @@ function renderAdminControlSection(outlet) {
     try {
       await togglePins(payload);
       showToast(label);
+      await loadPortalData();
       renderPinsTable();
     } catch (err) {
       showToast(err.message, "error");
     }
   };
+
   document.getElementById("btn-result-on")?.addEventListener("click", () => {
     const { school_id, class_id } = getPinScope();
     runPinToggle({ school_id, class_id, result_pin_active: true }, "Result PINs activated.");
@@ -1562,6 +1920,8 @@ function renderCbtSection(outlet) {
   const classOptions = state.classes.map((c) => `<option value="${c.id}">${c.name}</option>`).join("");
   const subjectOptions = state.subjects.map((s) => `<option value="${s.id}">${s.name}</option>`).join("");
   const testOptions = state.cbtTests.map((t) => `<option value="${t.id}">${t.title} (${t.question_count} Qs)</option>`).join("");
+  const filterTestOptions = [`<option value="">All CBT Tests</option>`, ...state.cbtTests.map((t) => `<option value="${t.id}">${t.title}</option>`)].join("");
+  const filterClassOptions = [`<option value="">All Classes</option>`, ...state.classes.map((c) => `<option value="${c.id}">${c.name}</option>`)].join("");
 
   const testRows = state.cbtTests
     .map(
@@ -1626,7 +1986,88 @@ function renderCbtSection(outlet) {
         </table>
       </div>
     </div>
+
+    <div class="panel-card rise-in">
+      <div class="panel-header">
+        <h3>CBT Submitted Results</h3>
+        <button type="button" id="btn-refresh-cbt-results" class="btn btn-sm btn-secondary">Refresh Results</button>
+      </div>
+      <div class="form-grid-3">
+        <div class="field"><label>Filter by Test</label><select id="cbt-res-test">${filterTestOptions}</select></div>
+        <div class="field"><label>Filter by Class</label><select id="cbt-res-class">${filterClassOptions}</select></div>
+        <div class="field"><label>&nbsp;</label><button type="button" id="btn-export-cbt-csv" class="btn btn-sm btn-ghost">Export Results CSV</button></div>
+      </div>
+      <div id="cbt-results-table-wrap"></div>
+    </div>
   `;
+
+  const renderCbtResultsTable = () => {
+    const selectedTest = document.getElementById("cbt-res-test")?.value || "";
+    const selectedClass = document.getElementById("cbt-res-class")?.value || "";
+    const filtered = (state.cbtResults || []).filter((r) => {
+      if (selectedTest && String(r.test_id) !== String(selectedTest)) return false;
+      if (selectedClass && String(r.class_id) !== String(selectedClass)) return false;
+      return true;
+    });
+
+    const rowsHtml = filtered
+      .map(
+        (r) => `
+        <tr>
+          <td><strong>${r.student_name}</strong> <small class="muted">(${r.admission_number})</small></td>
+          <td>${r.class_name || "-"}</td>
+          <td>${r.test_title} (${r.subject_name || ""})</td>
+          <td><strong>${r.score_obtained} / ${r.total_marks}</strong></td>
+          <td><strong>${r.percentage}%</strong></td>
+          <td><span class="status-pill status-active">${r.status || "SUBMITTED"}</span></td>
+        </tr>`
+      )
+      .join("");
+
+    const wrap = document.getElementById("cbt-results-table-wrap");
+    if (wrap) {
+      wrap.innerHTML = `
+        <div class="table-wrap" style="margin-top:1rem;">
+          <table>
+            <thead><tr><th>Student</th><th>Class</th><th>CBT Test</th><th>Score</th><th>Percentage</th><th>Status</th></tr></thead>
+            <tbody>${rowsHtml || `<tr><td colspan="6">No CBT attempts recorded yet.</td></tr>`}</tbody>
+          </table>
+        </div>
+      `;
+    }
+  };
+
+  renderCbtResultsTable();
+  document.getElementById("cbt-res-test")?.addEventListener("change", renderCbtResultsTable);
+  document.getElementById("cbt-res-class")?.addEventListener("change", renderCbtResultsTable);
+  document.getElementById("btn-refresh-cbt-results")?.addEventListener("click", async () => {
+    try {
+      const resp = await apiRequest("/cbt/results");
+      state.cbtResults = resp?.results || [];
+      renderCbtResultsTable();
+      showToast("CBT results refreshed.");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+  document.getElementById("btn-export-cbt-csv")?.addEventListener("click", () => {
+    exportCsv(
+      [
+        ["Student", "Admission No", "Class", "Test", "Score", "Total Marks", "Percentage", "Status"],
+        ...(state.cbtResults || []).map((r) => [
+          r.student_name,
+          r.admission_number,
+          r.class_name,
+          r.test_title,
+          r.score_obtained,
+          r.total_marks,
+          `${r.percentage}%`,
+          r.status,
+        ]),
+      ],
+      "cbt-results.csv"
+    );
+  });
 
   document.getElementById("cbt-create-form").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -2044,7 +2485,12 @@ function renderSchoolSubSection(outlet) {
       const referenceCode = document.getElementById("sub-ref")?.value.trim() || "";
       const paymentAmount = Number(document.getElementById("sub-amt")?.value || defaultRenewAmt);
 
-      await apiRequest(`/schools/${s.id}/subscription`, {
+      const renewSchoolId = resolveCurrentSchoolId(typeof s !== "undefined" ? s?.id : null);
+        if (!renewSchoolId) {
+          showToast("No valid school selected for renewal.", "error");
+          return;
+        }
+        await apiRequest(`/schools/${renewSchoolId}/subscription`, {
         method: "POST",
         body: {
           add_days: Number(document.getElementById("sub-days").value),
@@ -2244,6 +2690,9 @@ async function enterPortal() {
   updateTopbarAndSubscription();
   renderNav();
   await loadPortalData();
+  if (typeof syncSuperSchoolSwitcher === "function") {
+    await syncSuperSchoolSwitcher();
+  }
   updateTopbarAndSubscription();
   renderNav();
   await renderActiveSection();
@@ -2324,3 +2773,128 @@ document.addEventListener("DOMContentLoaded", async () => {
     await enterPortal();
   }
 });
+
+
+
+async function syncSuperSchoolSwitcher() {
+  bindSuperSchoolSwitcherListener();
+  const sel = document.getElementById("super-school-switcher");
+  if (!sel) return;
+  const roleLabel = (document.getElementById("current-user-role")?.textContent || "").toLowerCase();
+  const sessRole = String(state.session?.role || state.session?.user?.role || "").toLowerCase();
+  const isSuper =
+    (typeof isSuperAdminSession === "function" && isSuperAdminSession()) ||
+    sessRole.includes("super") ||
+    roleLabel.includes("super");
+
+  if (!isSuper) {
+    sel.classList.add("hidden");
+    sel.style.setProperty("display", "none", "important");
+    return;
+  }
+
+  sel.classList.remove("hidden");
+  sel.hidden = false;
+  sel.style.setProperty("display", "inline-block", "important");
+
+  if (typeof refreshSchoolsForSwitcher === "function") {
+    await refreshSchoolsForSwitcher(sel);
+  }
+}
+
+
+function applySwitchedSchoolId(rawId) {
+  if (_isSchoolSwitchBusy) return;
+  _isSchoolSwitchBusy = true;
+  setTimeout(() => { _isSchoolSwitchBusy = false; }, 150);
+  const cleanId = rawId ? String(rawId).trim() : "";
+  const numId = cleanId ? Number(cleanId) : null;
+  try {
+    if (cleanId) {
+      localStorage.setItem("katheer_active_school_id", cleanId);
+      localStorage.setItem("active_school_id", cleanId);
+      sessionStorage.setItem("katheer_active_school_id", cleanId);
+      sessionStorage.setItem("active_school_id", cleanId);
+    } else {
+      localStorage.removeItem("katheer_active_school_id");
+      localStorage.removeItem("active_school_id");
+      sessionStorage.removeItem("katheer_active_school_id");
+      sessionStorage.removeItem("active_school_id");
+    }
+  } catch (_) {}
+
+  if (typeof state === "object" && state) {
+    state.activeSchoolId = numId;
+    if (state.session && typeof state.session === "object") {
+      state.session.school_id = numId;
+      state.session.active_school_id = numId;
+      if (state.session.user && typeof state.session.user === "object") {
+        state.session.user.school_id = numId;
+      }
+    }
+    const schools = Array.isArray(state.ownerSchools) ? state.ownerSchools : [];
+    const found = schools.find((s) => String(s.id) === cleanId);
+    if (found) {
+      state.school = found;
+      if (state.session) state.session.school = found;
+    }
+  }
+}
+
+function bindSuperSchoolSwitcherListener() {
+  const sel = document.getElementById("super-school-switcher");
+  if (!sel || sel.dataset.boundSwitch === "true") return;
+  sel.dataset.boundSwitch = "true";
+  sel.addEventListener("change", async (e) => {
+    const chosen = e.target.value;
+    applySwitchedSchoolId(chosen);
+    try {
+      if (typeof loadPortalData === "function") await loadPortalData();
+      if (typeof updateTopbarAndSubscription === "function") updateTopbarAndSubscription();
+      if (typeof renderNav === "function") renderNav();
+      if (typeof renderActiveSection === "function") await renderActiveSection();
+      const label = e.target.options[e.target.selectedIndex]?.textContent || "Default School";
+      if (typeof showToast === "function") showToast(`Switched to ${label}`);
+    } catch (err) {
+      console.error("School switch error:", err);
+      if (typeof showToast === "function") showToast(err?.message || "Failed to switch school", "error");
+    }
+  });
+}
+
+async function refreshSchoolsForSwitcher(selectEl = null) {
+  const sel = selectEl || document.getElementById("super-school-switcher");
+  if (!sel) return [];
+  let schools = [];
+  try {
+    const res = await apiRequest("/schools");
+    schools = Array.isArray(res) ? res : (res?.schools || []);
+    state.ownerSchools = schools;
+  } catch (_) {
+    if (Array.isArray(state.ownerSchools)) {
+      schools = state.ownerSchools;
+    }
+  }
+  const currentVal = getActiveSchoolId() || String(state.session?.school_id || state.session?.user?.school_id || "");
+  sel.innerHTML = `<option value="">Default Session School</option>` + schools.map(
+    (s) => `<option value="${s.id}" ${String(s.id) === String(currentVal) ? "selected" : ""}>${s.name} (${s.school_code})</option>`
+  ).join("");
+  return schools;
+}
+
+
+function resolveCurrentSchoolId(fallbackId = null) {
+  const candidates = [
+    fallbackId,
+    getActiveSchoolId(),
+    state.school?.id,
+    state.session?.school_id,
+    state.session?.user?.school_id,
+  ];
+  for (const val of candidates) {
+    if (val !== undefined && val !== null && String(val).trim() !== "" && String(val) !== "undefined") {
+      return String(val);
+    }
+  }
+  return "";
+}

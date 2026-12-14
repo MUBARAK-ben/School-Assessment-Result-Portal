@@ -1,3 +1,4 @@
+﻿from pydantic import ConfigDict
 from datetime import datetime
 from decimal import Decimal
 from typing import List, Optional
@@ -145,6 +146,20 @@ class SubjectCreateRequest(BaseModel):
     max_score: int = Field(default=100, ge=1)
 
 
+class BatchSubjectItem(BaseModel):
+    name: str = Field(..., min_length=1)
+    code: Optional[str] = None
+    class_id: Optional[int] = None
+    teacher_id: Optional[int] = None
+    max_score: int = Field(default=100, ge=1)
+
+
+class BatchSubjectCreateRequest(BaseModel):
+    school_id: Optional[int] = None
+    class_id: Optional[int] = None
+    subjects: List[BatchSubjectItem] = Field(..., min_length=1)
+
+
 class StudentCreateRequest(BaseModel):
     admission_number: str = Field(..., min_length=1)
     full_name: str = Field(..., min_length=2)
@@ -183,6 +198,16 @@ class StudentLifecycleRequest(BaseModel):
     lifecycle_status: str = Field(..., pattern="^(ACTIVE|INACTIVE|GRADUATED|TRANSFERRED)$")
     to_class_id: Optional[int] = None
     remarks: Optional[str] = None
+
+
+class ReportCardLockRequest(BaseModel):
+    school_id: Optional[int] = None
+    student_id: Optional[int] = None
+    class_id: Optional[int] = None
+    session_label: Optional[str] = None
+    term_label: Optional[str] = None
+    is_locked: bool
+    reason: Optional[str] = None
 
 
 # --- Admin Gate Sign-In/Out & Classroom Tracking ---
@@ -406,3 +431,33 @@ class NoticeCreateRequest(BaseModel):
     body: str
     audience: str = "ALL"
     event_date: Optional[str] = None
+class AssignmentCreate(BaseModel):
+    class_id: int
+    subject: Optional[str] = None
+    title: str
+    instructions: str
+    due_date: Optional[datetime] = None
+    is_published: bool = True
+
+
+class AssignmentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    school_id: int
+    class_id: int
+    teacher_user_id: Optional[int] = None
+    subject: Optional[str] = None
+    title: str
+    instructions: str
+    due_date: Optional[datetime] = None
+    is_published: bool
+    created_at: datetime
+    completed: bool = False
+
+
+class AssignmentCompleteToggle(BaseModel):
+    student_id: int
+    completed: bool = True
+
+

@@ -80,7 +80,7 @@ class User(Base):
     email = Column(String(150), nullable=True, index=True)
     phone = Column(String(40), nullable=True)
     staff_or_admission_code = Column(String(60), nullable=True)
-    role = Column(String(25), nullable=False)  # super_admin | admin | vp | teacher | bursar | parent
+    role = Column(String(25), nullable=False)
     custom_pin_code = Column(String(40), nullable=True)
     password_hash = Column(String(255), nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)
@@ -99,7 +99,7 @@ class SchoolClass(Base):
     id = Column(Integer, primary_key=True, index=True)
     school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), nullable=False, index=True)
     name = Column(String(80), nullable=False)
-    section = Column(String(40), default="Secondary", nullable=False)
+    section = Column(String(40), default="JSS", nullable=False)
     form_teacher_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     capacity = Column(Integer, default=40, nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)
@@ -143,6 +143,7 @@ class Student(Base):
     result_pin_active = Column(Boolean, nullable=False, default=False)
     cbt_pin = Column(String(40), nullable=True)
     cbt_pin_active = Column(Boolean, nullable=False, default=False)
+    report_card_locked = Column(Boolean, nullable=False, default=False)
     lifecycle_status = Column(String(25), default="ACTIVE", nullable=False)
     status_reason = Column(Text, nullable=True)
     status_changed_at = Column(DateTime, nullable=True)
@@ -151,6 +152,24 @@ class Student(Base):
 
     school = relationship("School", back_populates="students")
     school_class = relationship("SchoolClass", back_populates="students")
+
+
+class ReportCardLock(Base):
+    __tablename__ = "report_card_locks"
+    __table_args__ = (
+        UniqueConstraint("school_id", "student_id", "session_label", "term_label", name="uq_rc_lock_student_term"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), nullable=False, index=True)
+    student_id = Column(Integer, ForeignKey("students.id", ondelete="CASCADE"), nullable=False, index=True)
+    class_id = Column(Integer, ForeignKey("classes.id", ondelete="SET NULL"), nullable=True)
+    session_label = Column(String(30), nullable=False)
+    term_label = Column(String(30), nullable=False)
+    is_locked = Column(Boolean, default=True, nullable=False)
+    reason = Column(String(255), nullable=True)
+    updated_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
 
 class StudentLifecycleEvent(Base):

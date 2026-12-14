@@ -40,7 +40,7 @@ export function clearSession() {
 export async function loginStaff({ school_code, identifier, pin_or_password }) {
   const cleanCode = (school_code || "").trim().toUpperCase();
   const cleanIdentifier = (identifier || "").trim();
-  const res = await apiRequest("/auth/login", {
+  const res = await apiRequest("/auth/staff-login", {
     method: "POST",
     auth: false,
     body: {

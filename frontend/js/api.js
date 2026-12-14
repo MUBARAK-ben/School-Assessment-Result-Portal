@@ -1,9 +1,7 @@
 export const API_BASE = (() => {
-  const host = window.location.hostname;
-  if (host === "127.0.0.1" || host === "localhost") {
-    return "http://127.0.0.1:8000/api";
-  }
-  return `${window.location.origin}/api`;
+  const protocol = window.location.protocol || "http:";
+  const host = window.location.hostname || "127.0.0.1";
+  return `${protocol}//${host}:8000/api`;
 })();
 
 export function getToken() {
@@ -70,5 +68,35 @@ export function fetchPinSlips(schoolId, classId = null) {
   }
   return apiRequest(`/pins/slips?${params.toString()}`, {
     method: "GET",
+  });
+}
+
+export function fetchCbtResults({ classId = "", subjectId = "", testId = "" } = {}) {
+  const params = new URLSearchParams();
+  if (classId) params.set("class_id", String(classId));
+  if (subjectId) params.set("subject_id", String(subjectId));
+  if (testId) params.set("test_id", String(testId));
+  const qs = params.toString();
+  return apiRequest(`/cbt/results${qs ? `?${qs}` : ""}`, { method: "GET" });
+}
+
+export function fetchReportCardLocks({ classId = "" } = {}) {
+  const params = new URLSearchParams();
+  if (classId) params.set("class_id", String(classId));
+  const qs = params.toString();
+  return apiRequest(`/report-cards/locks${qs ? `?${qs}` : ""}`, { method: "GET" });
+}
+
+export function setReportCardLockApi(payload) {
+  return apiRequest("/report-cards/lock", {
+    method: "POST",
+    body: payload,
+  });
+}
+
+export function createBatchSubjects(payload) {
+  return apiRequest("/subjects/batch", {
+    method: "POST",
+    body: payload,
   });
 }

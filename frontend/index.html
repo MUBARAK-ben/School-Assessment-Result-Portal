@@ -1,9 +1,9 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Katheer School Portal — Academic, CBT, Bursar &amp; Operations</title>
+  <title>Katheer School Portal â€” Academic, CBT, Bursar &amp; Operations</title>
   <link rel="stylesheet" href="css/styles.css" />
   <link rel="stylesheet" href="css/animations.css" />
   <link rel="stylesheet" href="css/report-card.css" />
@@ -75,16 +75,19 @@
   <div id="portal-shell" class="portal-shell hidden">
     <header class="topbar no-print">
       <div class="topbar-left">
-        <button type="button" id="sidebar-toggle" class="icon-btn" aria-label="Toggle Menu">☰</button>
+        <button type="button" id="sidebar-toggle" class="icon-btn" aria-label="Toggle Menu">â˜°</button>
         <img id="top-school-logo" class="top-logo hidden" alt="School Logo" />
         <div>
           <strong id="top-school-name">Katheer School Portal</strong>
-          <div id="top-term-badge" class="sub-badge">2026/2027 • First Term</div>
+          <div id="top-term-badge" class="sub-badge">2026/2027 â€¢ First Term</div>
         </div>
       </div>
 
       <div class="topbar-right">
-        <span id="subscription-pill" class="sub-pill gentle-pulse">₦300,000/yr • ACTIVE</span>
+        <span id="subscription-pill" class="sub-pill gentle-pulse">â‚¦300,000/yr â€¢ ACTIVE</span>
+            <select id="super-school-switcher" class="hidden" aria-label="Switch active school" style="padding: 6px 10px; border-radius: 8px; border: 1px solid #cbd5e1; background: #fff; font-weight: 600;">
+              <option value="">All / Default School</option>
+            </select>
         <div class="user-chip">
           <span id="current-user-name">User</span>
           <small id="current-user-role" class="role-tag">ROLE</small>
@@ -99,12 +102,8 @@
       </aside>
 
       <main id="main-content" class="main-content rise-in">
-        <!-- Read-only Subscription Notice Banner for School Admins (populated by JS) -->
         <section id="subscription-alert-banner" class="subscription-banner hidden" aria-live="polite"></section>
-
-        <!-- Super Admin Provisioning, Branding & Subscription Panel (populated/toggled by JS) -->
         <section id="owner-console-panel" class="owner-panel hidden" aria-label="Super Admin Controls"></section>
-
         <section id="kpi-strip" class="kpi-grid stagger-list"></section>
         <div id="section-outlet" class="section-outlet"></div>
       </main>
@@ -129,5 +128,62 @@
   <script type="module" src="js/api.js"></script>
   <script type="module" src="js/auth.js"></script>
   <script type="module" src="js/app.js"></script>
+<section id="homeworkSection" class="homework-panel">
+  <div class="homework-header">
+    <div>
+      <h2>Class Homework &amp; Assignments</h2>
+      <p class="homework-subtitle">Post tasks in class, copy instructions easily at home, and track completion.</p>
+    </div>
+    <div class="homework-controls">
+      <label for="homeworkClassFilter">Class:</label>
+      <select id="homeworkClassFilter">
+        <option value="">All / My Class</option>
+      </select>
+      <label for="homeworkStudentSelect" id="homeworkStudentLabel" style="display:none;">Child / Student:</label>
+      <select id="homeworkStudentSelect" style="display:none;"></select>
+      <button type="button" id="refreshHomeworkBtn" class="btn-secondary">Refresh</button>
+    </div>
+  </div>
+
+  <form id="createAssignmentForm" class="homework-form" style="display:none;">
+    <h3>Post New Assignment</h3>
+    <div class="homework-grid">
+      <div class="field-group">
+        <label for="assignmentClassId">Class *</label>
+        <select id="assignmentClassId" required></select>
+      </div>
+      <div class="field-group">
+        <label for="assignmentSubject">Subject</label>
+        <input type="text" id="assignmentSubject" placeholder="e.g., Mathematics, Arabic, English" />
+      </div>
+      <div class="field-group">
+        <label for="assignmentTitle">Title *</label>
+        <input type="text" id="assignmentTitle" placeholder="e.g., Exercise 4B - Fractions" required />
+      </div>
+      <div class="field-group">
+        <label for="assignmentDueDate">Due Date (Optional)</label>
+        <input type="datetime-local" id="assignmentDueDate" />
+      </div>
+    </div>
+    <div class="field-group">
+      <label for="assignmentInstructions">Homework / Questions to Copy *</label>
+      <textarea
+        id="assignmentInstructions"
+        rows="5"
+        placeholder="Type or paste the exact questions, page numbers, or notes students should copy at home..."
+        required
+      ></textarea>
+    </div>
+    <div class="homework-actions">
+      <button type="submit" class="btn-primary">Publish Assignment</button>
+      <span id="assignmentFormStatus" class="status-msg"></span>
+    </div>
+  </form>
+
+  <div id="homeworkList" class="homework-list">
+    <p class="homework-empty">Loading assignments...</p>
+  </div>
+</section>
+<script src="js/homework.js"></script>
 </body>
 </html>

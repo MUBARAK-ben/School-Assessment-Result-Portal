@@ -1,31 +1,24 @@
-import json
+﻿from fastapi import status
+import schemas
+import hashlib
 import os
 import secrets
-import string
 from datetime import datetime, timedelta
 from decimal import Decimal
-from pathlib import Path
-from typing import Optional
-from urllib.parse import quote
+from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, status
+from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from jose import JWTError, jwt
+from passlib.context import CryptContext
 from pydantic import BaseModel, Field
-from sqlalchemy import or_
-from sqlalchemy.orm import Session
+from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.orm import Session, sessionmaker
 
-from auth import (
-    create_access_token,
-    get_current_user,
-    hash_secret,
-    require_roles,
-    verify_secret,
-)
-from database import get_db, init_db
 from models import (
     AuditLog,
+    Base,
     CbtAnswer,
     CbtAttempt,
     CbtQuestion,
@@ -35,6 +28,7 @@ from models import (
     FeeReminder,
     FeeStructure,
     LessonNote,
+    ReportCardLock,
     SchemeOfWorkItem,
     School,
     SchoolClass,
@@ -52,97 +46,34 @@ from models import (
     TimetableSlot,
     User,
 )
-from schemas import (
-    CbtAdminControlRequest,
-    CbtPinVerifyRequest,
-    CbtQuestionCreateRequest,
-    CbtSubmitRequest,
-    CbtTestCreateRequest,
-    ClassCreateRequest,
-    ClassEntryRequest,
-    ClassExitRequest,
-    DisciplineLogCreateRequest,
-    DomainRatingUpsertRequest,
-    FeePaymentCreateRequest,
-    FeeReminderDispatchRequest,
-    FeeStructureCreateRequest,
-    GateActionRequest,
-    LessonNoteCreateRequest,
-    LessonNoteReviewRequest,
-    NoticeCreateRequest,
-    SchemeItemCreateRequest,
-    SchoolCreateRequest,
-    ScoreLockRequest,
-    ScoreUpsertRequest,
-    StaffCreateRequest,
-    StaffLoginRequest,
-    StaffUpdateRequest,
-    StudentCreateRequest,
-    StudentFeeAccountUpsertRequest,
-    StudentLifecycleRequest,
-    StudentPortalLoginRequest,
-    StudentUpdateRequest,
-    SubjectCreateRequest,
-    SubscriptionUpdateRequest,
-    TimetableSlotCreateRequest,
-)
+from schemas import NoticeCreateRequest
 
-DEFAULT_SCHOOL_NAME = "Al-Hilal Model Academy"
-BASE_DIR = Path(__file__).resolve().parent
-BILLING_CONFIG_PATH = BASE_DIR / "platform_billing_details.json"
+# ---------------------------------------------------------------------------
+# App & Database Configuration
+# ---------------------------------------------------------------------------
 
-DEFAULT_BILLING_DETAILS = {
-    "company_name": "Katheer Tech Limited",
-    "bank_name": "Update Bank Name (Super Admin)",
-    "account_name": "Katheer Tech Limited",
-    "account_number": "0000000000",
-    "payment_note": "Use your School Code as the transfer narration and send receipt to Super Admin for instant renewal.",
-    "support_contact": "Katheer Tech Limited Support",
-    "updated_at": None,
-}
+DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./katheer_school_portal.db")
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
 
+JWT_SECRET = os.getenv("JWT_SECRET", "katheer-tech-school-portal-secret-change-in-prod")
+JWT_ALGORITHM = "HS256"
+ACCESS_TOKEN_EXPIRE_HOURS = int(os.getenv("ACCESS_TOKEN_EXPIRE_HOURS", "24"))
 
-# --- Owner, Billing & Subscription Schemas ---
-class OwnerBrandingUpdateRequest(BaseModel):
-    name: Optional[str] = None
-    school_code: Optional[str] = None
-    logo_data: Optional[str] = None
-    motto: Optional[str] = None
-    address: Optional[str] = None
-    phone: Optional[str] = None
-    email: Optional[str] = None
-    primary_color: Optional[str] = None
-    is_active: Optional[bool] = None
-    license_status: Optional[str] = None
+engine_kwargs: Dict[str, Any] = {"pool_pre_ping": True}
+if DATABASE_URL.startswith("sqlite"):
+    engine_kwargs["connect_args"] = {"check_same_thread": False}
 
+engine = create_engine(DATABASE_URL, **engine_kwargs)
+SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
-class SchoolTermSettingsRequest(BaseModel):
-    current_session: Optional[str] = None
-    current_term: Optional[str] = None
-    closing_date: Optional[str] = None
-    resumption_date: Optional[str] = None
-
-
-class SelfServiceRenewalRequest(BaseModel):
-    days_to_add: int = 365
-    payment_method: str = "SELF_SERVICE"
-    reference_code: Optional[str] = None
-    notes: Optional[str] = None
-
-
-class PlatformBillingDetailsUpdateRequest(BaseModel):
-    company_name: Optional[str] = None
-    bank_name: Optional[str] = None
-    account_name: Optional[str] = None
-    account_number: Optional[str] = None
-    payment_note: Optional[str] = None
-    support_contact: Optional[str] = None
-
+pwd_context = CryptContext(schemes=["pbkdf2_sha256"], deprecated="auto")
+bearer_scheme = HTTPBearer(auto_error=False)
 
 app = FastAPI(
-    title="Katheer Complete School Portal API",
-    version="2.2.0",
-    description="Multi-school academic, CBT, Bursar, gate & classroom tracking, VP oversight, report card, and Super Admin subscription backend.",
+    title="Katheer School Portal API",
+    description="Multi-School Academic, CBT, Bursar, VP & Operations Backend",
+    version="2.0.0",
 )
 
 app.add_middleware(
@@ -154,261 +85,132 @@ app.add_middleware(
 )
 
 
-@app.on_event("startup")
-def on_startup():
-    init_db(hash_secret)
-    if not BILLING_CONFIG_PATH.exists():
-        save_platform_billing_details(DEFAULT_BILLING_DETAILS)
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
 
 
-# --- Helpers ---
-def load_platform_billing_details() -> dict:
-    if BILLING_CONFIG_PATH.exists():
-        try:
-            data = json.loads(BILLING_CONFIG_PATH.read_text(encoding="utf-8"))
-            merged = {**DEFAULT_BILLING_DETAILS, **data}
-            return merged
-        except Exception:
-            return dict(DEFAULT_BILLING_DETAILS)
-    return dict(DEFAULT_BILLING_DETAILS)
+# ---------------------------------------------------------------------------
+# Auth & Helper Functions
+# ---------------------------------------------------------------------------
+
+def hash_secret(raw: str) -> str:
+    return pwd_context.hash(raw or "")
 
 
-def save_platform_billing_details(data: dict) -> dict:
-    clean = {**DEFAULT_BILLING_DETAILS, **data}
-    BILLING_CONFIG_PATH.write_text(json.dumps(clean, indent=2, ensure_ascii=False), encoding="utf-8")
-    return clean
+def verify_secret(raw: str, hashed: str) -> bool:
+    if not raw or not hashed:
+        return False
+    try:
+        return pwd_context.verify(raw, hashed)
+    except Exception:
+        return hashlib.sha256(raw.encode()).hexdigest() == hashed
 
 
-def now_wat_date() -> str:
-    return (datetime.utcnow() + timedelta(hours=1)).strftime("%Y-%m-%d")
+def create_access_token(payload: Dict[str, Any]) -> str:
+    to_encode = dict(payload)
+    to_encode["exp"] = datetime.utcnow() + timedelta(hours=ACCESS_TOKEN_EXPIRE_HOURS)
+    return jwt.encode(to_encode, JWT_SECRET, algorithm=JWT_ALGORITHM)
 
 
-def now_wat_time() -> str:
-    return (datetime.utcnow() + timedelta(hours=1)).strftime("%H:%M:%S")
+def get_current_session(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
+) -> Dict[str, Any]:
+    if not credentials or not credentials.credentials:
+        raise HTTPException(status_code=401, detail="Missing authentication token.")
+    try:
+        claims = jwt.decode(credentials.credentials, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        return claims
+    except JWTError:
+        raise HTTPException(status_code=401, detail="Invalid or expired token.")
 
 
-def resolve_school_or_404(db: Session, school_id: int) -> School:
-    school = db.query(School).filter(School.id == school_id).first()
-    if not school:
-        raise HTTPException(status_code=404, detail="School not found.")
-    return school
+def require_roles(*allowed_roles: str):
+    allowed_set = {r.lower() for r in allowed_roles}
+
+    def _checker(session: Dict[str, Any] = Depends(get_current_session)) -> Dict[str, Any]:
+        role = (session.get("role") or "").lower()
+        is_super = bool(session.get("is_super_admin")) or role == "super_admin"
+        if is_super and ("super_admin" in allowed_set or "admin" in allowed_set):
+            return session
+        if role not in allowed_set:
+            raise HTTPException(status_code=403, detail="Insufficient permissions for this action.")
+        return session
+
+    return _checker
 
 
-def target_school_id(
-    current_user: User,
-    db: Session,
-    requested_school_id: Optional[int] = None,
-) -> int:
-    if current_user.role == "super_admin" and requested_school_id:
-        resolve_school_or_404(db, requested_school_id)
-        return requested_school_id
-    if not current_user.school_id:
-        raise HTTPException(status_code=400, detail="User is not assigned to a school.")
-    return current_user.school_id
+def is_super_admin(session: Dict[str, Any]) -> bool:
+    role = (session.get("role") or "").lower()
+    return bool(session.get("is_super_admin")) or role == "super_admin"
 
 
-def ensure_active_subscription(school: School, current_user: Optional[User] = None) -> None:
-    if current_user and (current_user.role or "").lower() == "super_admin":
-        return
-    status_val = (school.license_status or "ACTIVE").upper()
-    if not school.is_active or status_val == "SUSPENDED":
-        raise HTTPException(
-            status_code=403,
-            detail="School subscription is currently SUSPENDED. Check Subscription Notice for payment details.",
-        )
-    if school.license_expires_at and school.license_expires_at <= datetime.utcnow():
-        raise HTTPException(
-            status_code=403,
-            detail="School subscription has EXPIRED. Check Subscription Notice for renewal payment details.",
-        )
+def resolve_school_id(session: Dict[str, Any], requested_school_id: Optional[int] = None) -> int:
+    session_school_id = session.get("school_id")
+    if requested_school_id is not None:
+        if session_school_id and int(requested_school_id) != int(session_school_id) and not is_super_admin(session):
+            raise HTTPException(status_code=403, detail="Access to another school is not allowed.")
+        return int(requested_school_id)
+    if session_school_id:
+        return int(session_school_id)
+    raise HTTPException(status_code=400, detail="School context is required.")
 
 
-def compute_grade_and_remark(total: Decimal) -> tuple[str, str]:
-    val = float(total)
-    if val >= 70:
-        return "A", "Excellent"
-    if val >= 60:
-        return "B", "Very Good"
-    if val >= 50:
-        return "C", "Good"
-    if val >= 45:
-        return "D", "Fair"
-    if val >= 40:
-        return "E", "Pass"
-    return "F", "Needs Improvement"
-
-
-def log_audit(
+def record_audit(
     db: Session,
     school_id: Optional[int],
-    actor: Optional[User],
+    session: Optional[Dict[str, Any]],
     action: str,
     entity_type: str,
     entity_id: Optional[str] = None,
     details: Optional[str] = None,
 ):
-    db.add(
-        AuditLog(
-            school_id=school_id,
-            actor_user_id=actor.id if actor else None,
-            actor_role=actor.role if actor else "system",
-            action=action,
-            entity_type=entity_type,
-            entity_id=str(entity_id) if entity_id is not None else None,
-            details=details,
-        )
+    entry = AuditLog(
+        school_id=school_id,
+        actor_user_id=session.get("user_id") if session else None,
+        actor_role=session.get("role") if session else "system",
+        action=action,
+        entity_type=entity_type,
+        entity_id=str(entity_id) if entity_id is not None else None,
+        details=details,
     )
+    db.add(entry)
 
 
-def format_currency(amount: Decimal, school: School) -> str:
-    if (school.billing_currency or "NGN").upper() == "USD":
-        return f"${Decimal(amount or 0):,.2f}"
-    return f"₦{Decimal(amount or 0):,.2f}"
+def compute_grade_and_remark(total: float) -> tuple[str, str]:
+    if total >= 70:
+        return "A", "Excellent"
+    if total >= 60:
+        return "B", "Very Good"
+    if total >= 50:
+        return "C", "Good"
+    if total >= 45:
+        return "D", "Fair"
+    if total >= 40:
+        return "E", "Pass"
+    return "F", "Needs Improvement"
 
 
-def get_subscription_amount(school: School) -> tuple[str, float]:
-    currency = (school.billing_currency or "NGN").upper()
-    amount = (
-        Decimal(school.annual_price_usd or 0)
-        if currency == "USD"
-        else Decimal(school.annual_price_ngn or 300000)
-    )
-    return currency, float(amount)
-
-
-def build_subscription_summary(school: School, reminder_window_days: int = 30) -> dict:
+def serialize_school(school: School) -> Dict[str, Any]:
     now = datetime.utcnow()
-    expires_at = school.license_expires_at
     days_remaining: Optional[int] = None
     computed_status = (school.license_status or "ACTIVE").upper()
-    is_expiring_soon = False
-    is_expired = False
-
-    if not school.is_active or computed_status == "SUSPENDED":
-        computed_status = "SUSPENDED"
-    elif expires_at:
-        delta_seconds = (expires_at - now).total_seconds()
-        days_remaining = int(delta_seconds // 86400)
-        if delta_seconds <= 0:
+    if school.license_expires_at:
+        delta = school.license_expires_at - now
+        days_remaining = int(delta.total_seconds() // 86400)
+        if days_remaining <= 0:
             computed_status = "EXPIRED"
-            is_expired = True
-        else:
-            computed_status = "ACTIVE"
-            if days_remaining <= reminder_window_days:
-                is_expiring_soon = True
+        elif days_remaining <= 30 and computed_status == "ACTIVE":
+            computed_status = "EXPIRING_SOON"
 
-    currency, subscription_amount = get_subscription_amount(school)
-    formatted_amount = format_currency(Decimal(str(subscription_amount)), school)
-    date_label = expires_at.strftime("%Y-%m-%d") if expires_at else "Not set"
-    school_display_name = school.name or DEFAULT_SCHOOL_NAME
-    billing_details = load_platform_billing_details()
-
-    if computed_status == "SUSPENDED":
-        reminder_message = (
-            f"Subscription Notice ({school_display_name}): Status is SUSPENDED. "
-            f"Renewal/Expiry Date: {date_label}. Subscription Amount: {formatted_amount}. "
-            f"Pay using the account details below and contact Katheer Tech Limited / Super Admin."
-        )
-    elif is_expired:
-        reminder_message = (
-            f"Subscription Notice ({school_display_name}): Status is EXPIRED on {date_label}. "
-            f"Subscription Amount: {formatted_amount}. Pay using the account details below to renew."
-        )
-    elif is_expiring_soon and expires_at is not None:
-        reminder_message = (
-            f"Subscription Notice ({school_display_name}): Active—expires in {days_remaining} day(s) "
-            f"on {date_label}. Subscription Amount: {formatted_amount}."
-        )
-    else:
-        reminder_message = (
-            f"Subscription Notice ({school_display_name}): Status is {computed_status}. "
-            f"Renewal/Expiry Date: {date_label}. Subscription Amount: {formatted_amount}."
-        )
-
-    return {
-        "school_id": school.id,
-        "school_code": school.school_code,
-        "school_name": school_display_name,
-        "subscription_plan": school.subscription_plan or "ANNUAL",
-        "billing_currency": currency,
-        "subscription_amount": subscription_amount,
-        "formatted_amount": formatted_amount,
-        "annual_price_ngn": float(school.annual_price_ngn or 300000),
-        "annual_price_usd": float(school.annual_price_usd or 0),
-        "license_status": computed_status,
-        "license_expires_at": expires_at.isoformat() if expires_at else None,
-        "days_remaining": days_remaining,
-        "is_expiring_soon": is_expiring_soon,
-        "is_expired": is_expired,
-        "reminder_message": reminder_message,
-        "read_only_for_school_admin": True,
-        "billing_details": billing_details,
-    }
-
-
-def serialize_school(s: School) -> dict:
-    sub = build_subscription_summary(s)
-    return {
-        "id": s.id,
-        "school_code": s.school_code,
-        "name": s.name or DEFAULT_SCHOOL_NAME,
-        "motto": s.motto,
-        "address": s.address,
-        "phone": s.phone,
-        "email": s.email,
-        "logo_data": s.logo_data,
-        "primary_color": s.primary_color,
-        "current_session": s.current_session,
-        "current_term": s.current_term,
-        "closing_date": s.closing_date,
-        "resumption_date": s.resumption_date,
-        "ca1_max": s.ca1_max,
-        "ca2_max": s.ca2_max,
-        "exam_max": s.exam_max,
-        "subscription_plan": s.subscription_plan,
-        "billing_currency": s.billing_currency,
-        "subscription_amount": sub["subscription_amount"],
-        "formatted_amount": sub["formatted_amount"],
-        "annual_price_usd": float(s.annual_price_usd),
-        "annual_price_ngn": float(s.annual_price_ngn),
-        "ngn_per_usd": float(s.ngn_per_usd),
-        "license_status": sub["license_status"],
-        "license_expires_at": s.license_expires_at.isoformat() if s.license_expires_at else None,
-        "days_remaining": sub["days_remaining"],
-        "is_expiring_soon": sub["is_expiring_soon"],
-        "is_expired": sub["is_expired"],
-        "reminder_message": sub["reminder_message"],
-        "billing_details": sub["billing_details"],
-        "whatsapp_reminder_template": s.whatsapp_reminder_template,
-        "sms_reminder_template": s.sms_reminder_template,
-        "is_active": s.is_active,
-    }
-
-
-# --- Health & Public School Info ---
-@app.get("/api/health")
-def health_check():
-    return {
-        "status": "ok",
-        "service": "Katheer Complete School Portal",
-        "default_school": DEFAULT_SCHOOL_NAME,
-        "timestamp": datetime.utcnow().isoformat(),
-    }
-
-
-@app.get("/api/schools/public/{school_code}")
-def get_public_school_info(school_code: str, db: Session = Depends(get_db)):
-    school = (
-        db.query(School)
-        .filter(School.school_code == school_code.strip().upper(), School.is_active.is_(True))
-        .first()
-    )
-    if not school:
-        raise HTTPException(status_code=404, detail="School code not found.")
     return {
         "id": school.id,
         "school_code": school.school_code,
-        "name": school.name or DEFAULT_SCHOOL_NAME,
+        "code": school.school_code,
+        "name": school.name,
         "motto": school.motto,
         "address": school.address,
         "phone": school.phone,
@@ -419,695 +221,794 @@ def get_public_school_info(school_code: str, db: Session = Depends(get_db)):
         "current_term": school.current_term,
         "closing_date": school.closing_date,
         "resumption_date": school.resumption_date,
-        "license_status": school.license_status,
+        "ca1_max": school.ca1_max,
+        "ca2_max": school.ca2_max,
+        "exam_max": school.exam_max,
+        "subscription_plan": school.subscription_plan,
         "billing_currency": school.billing_currency,
-        "annual_price_usd": float(school.annual_price_usd),
-        "annual_price_ngn": float(school.annual_price_ngn),
+        "annual_price_usd": float(school.annual_price_usd or 300),
+        "annual_price_ngn": float(school.annual_price_ngn or 300000),
+        "ngn_per_usd": float(school.ngn_per_usd or 1360),
+        "license_status": computed_status,
+        "license_expires_at": school.license_expires_at.isoformat() if school.license_expires_at else None,
+        "days_remaining": days_remaining,
+        "show_expiry_warning": bool(days_remaining is not None and 0 < days_remaining <= 30),
+        "is_active": school.is_active,
     }
 
 
-# --- Platform Billing / Payment Account Details (Super Admin Editable) ---
-@app.get("/api/billing-details")
-def get_platform_billing_details(
-    current_user: User = Depends(get_current_user),
-):
+def serialize_student(st: Student, class_name: Optional[str] = None) -> Dict[str, Any]:
     return {
-        **load_platform_billing_details(),
-        "can_edit": (current_user.role or "").lower() == "super_admin",
+        "id": st.id,
+        "school_id": st.school_id,
+        "class_id": st.class_id,
+        "class_name": class_name or (st.school_class.name if st.school_class else None),
+        "admission_number": st.admission_number,
+        "full_name": st.full_name,
+        "gender": st.gender,
+        "date_of_birth": st.date_of_birth,
+        "passport_data": st.passport_data,
+        "parent_name": st.parent_name,
+        "parent_phone": st.parent_phone,
+        "parent_whatsapp": st.parent_whatsapp,
+        "parent_email": st.parent_email,
+        "result_pin": st.result_pin,
+        "result_pin_active": bool(st.result_pin_active),
+        "cbt_pin": st.cbt_pin,
+        "cbt_pin_active": bool(st.cbt_pin_active),
+        "report_card_locked": bool(st.report_card_locked),
+        "lifecycle_status": st.lifecycle_status,
+        "status_reason": st.status_reason,
     }
 
 
-@app.put("/api/billing-details")
-@app.put("/api/owner/billing-details")
-def update_platform_billing_details(
-    payload: PlatformBillingDetailsUpdateRequest,
-    current_user: User = Depends(require_roles(["super_admin"])),
-    db: Session = Depends(get_db),
-):
-    current = load_platform_billing_details()
-    updates = payload.model_dump(exclude_unset=True)
-    for k, v in updates.items():
-        if v is not None:
-            current[k] = v.strip() if isinstance(v, str) else v
-    current["updated_at"] = datetime.utcnow().isoformat()
-    saved = save_platform_billing_details(current)
+# ---------------------------------------------------------------------------
+# Startup Schema & Seed Initialization
+# ---------------------------------------------------------------------------
 
-    log_audit(
-        db,
-        current_user.school_id,
-        current_user,
-        "UPDATE_BILLING_DETAILS",
-        "PlatformBilling",
-        None,
-        f"Updated payment account details ({saved.get('bank_name')} - {saved.get('account_number')})",
-    )
-    db.commit()
-    return {**saved, "can_edit": True}
+def ensure_schema_columns():
+    Base.metadata.create_all(bind=engine)
+    inspector = inspect(engine)
+    if "students" in inspector.get_table_names():
+        cols = {c["name"] for c in inspector.get_columns("students")}
+        statements = []
+        if "result_pin" not in cols:
+            statements.append("ALTER TABLE students ADD COLUMN result_pin VARCHAR(40)")
+        if "result_pin_active" not in cols:
+            statements.append("ALTER TABLE students ADD COLUMN result_pin_active BOOLEAN NOT NULL DEFAULT FALSE")
+        if "cbt_pin" not in cols:
+            statements.append("ALTER TABLE students ADD COLUMN cbt_pin VARCHAR(40)")
+        if "cbt_pin_active" not in cols:
+            statements.append("ALTER TABLE students ADD COLUMN cbt_pin_active BOOLEAN NOT NULL DEFAULT FALSE")
+        if "report_card_locked" not in cols:
+            statements.append("ALTER TABLE students ADD COLUMN report_card_locked BOOLEAN NOT NULL DEFAULT FALSE")
+        with engine.begin() as conn:
+            for stmt in statements:
+                conn.execute(text(stmt))
 
 
-# --- Authentication ---
-@app.post("/api/auth/login")
-def staff_login(payload: StaffLoginRequest, db: Session = Depends(get_db)):
-    school = (
-        db.query(School)
-        .filter(School.school_code == payload.school_code.strip().upper(), School.is_active.is_(True))
-        .first()
-    )
+def seed_initial_data(db: Session):
+    school = db.query(School).filter(School.school_code == "AMANAH").first()
     if not school:
-        raise HTTPException(status_code=404, detail="Invalid school code.")
+        school = School(
+            school_code="AMANAH",
+            name="Katheer Model Academy",
+            motto="Knowledge, Integrity & Excellence",
+            address="Gwarinpa / Life Camp, Abuja",
+            phone="+2348131904476",
+            email="info@katheertech.com.ng",
+            current_session="2026/2027",
+            current_term="First Term",
+            resumption_date="January 11, 2027",
+            subscription_plan="Annual Pro",
+            billing_currency="NGN",
+            annual_price_usd=Decimal("300.00"),
+            annual_price_ngn=Decimal("300000.00"),
+            license_status="ACTIVE",
+            license_expires_at=datetime.utcnow() + timedelta(days=365),
+            is_active=True,
+        )
+        db.add(school)
+        db.flush()
 
+    if not db.query(User).filter(User.school_id == school.id, User.role == "admin").first():
+        admin_user = User(
+            school_id=school.id,
+            full_name="Portal Administrator",
+            email="admin@katheertech.com.ng",
+            phone="+2348131904476",
+            staff_or_admission_code="ADM-001",
+            role="admin",
+            custom_pin_code="1234",
+            password_hash=hash_secret("1234"),
+            is_active=True,
+        )
+        db.add(admin_user)
+
+    if not db.query(User).filter(User.school_id == school.id, User.role == "teacher").first():
+        teacher_user = User(
+            school_id=school.id,
+            full_name="Subject Teacher",
+            email="teacher@katheertech.com.ng",
+            phone="+2348131904476",
+            staff_or_admission_code="TCH-001",
+            role="teacher",
+            custom_pin_code="2222",
+            password_hash=hash_secret("2222"),
+            is_active=True,
+        )
+        db.add(teacher_user)
+
+    if not db.query(User).filter(User.school_id == school.id, User.role == "vp").first():
+        vp_user = User(
+            school_id=school.id,
+            full_name="Vice Principal",
+            email="vp@katheertech.com.ng",
+            staff_or_admission_code="VP-001",
+            role="vp",
+            custom_pin_code="3333",
+            password_hash=hash_secret("3333"),
+            is_active=True,
+        )
+        db.add(vp_user)
+
+    if not db.query(User).filter(User.school_id == school.id, User.role == "bursar").first():
+        bursar_user = User(
+            school_id=school.id,
+            full_name="School Bursar",
+            email="bursar@katheertech.com.ng",
+            staff_or_admission_code="BUR-001",
+            role="bursar",
+            custom_pin_code="4444",
+            password_hash=hash_secret("4444"),
+            is_active=True,
+        )
+        db.add(bursar_user)
+
+    db.flush()
+
+    cls1 = db.query(SchoolClass).filter(SchoolClass.school_id == school.id, SchoolClass.name == "JSS 1A").first()
+    if not cls1:
+        cls1 = SchoolClass(school_id=school.id, name="JSS 1A", section="JSS", capacity=40, is_active=True)
+        db.add(cls1)
+        db.flush()
+
+    if not db.query(Subject).filter(Subject.school_id == school.id).first():
+        for nm, cd in [("Mathematics", "MTH101"), ("English Language", "ENG101"), ("Arabic Language", "ARB101")]:
+            db.add(Subject(school_id=school.id, class_id=cls1.id, name=nm, code=cd, max_score=100, is_active=True))
+        db.flush()
+
+    if not db.query(Student).filter(Student.school_id == school.id, Student.admission_number == "STD/2026/001").first():
+        st1 = Student(
+            school_id=school.id,
+            class_id=cls1.id,
+            admission_number="STD/2026/001",
+            full_name="Sample Student",
+            gender="Male",
+            parent_name="Parent / Guardian",
+            parent_phone="+2348131904476",
+            parent_whatsapp="+2348131904476",
+            result_pin="9001",
+            result_pin_active=True,
+            cbt_pin="8001",
+            cbt_pin_active=True,
+            report_card_locked=False,
+            lifecycle_status="ACTIVE",
+        )
+        db.add(st1)
+        db.flush()
+        db.add(
+            StudentFeeAccount(
+                school_id=school.id,
+                student_id=st1.id,
+                session_label=school.current_session,
+                term_label=school.current_term,
+                balance_brought_forward=Decimal("0.00"),
+                current_term_bill=Decimal("50000.00"),
+                discount_amount=Decimal("0.00"),
+                total_payable=Decimal("50000.00"),
+                amount_paid=Decimal("20000.00"),
+                balance_due=Decimal("30000.00"),
+            )
+        )
+
+    if not db.query(SchoolNotice).filter(SchoolNotice.school_id == school.id).first():
+        db.add(
+            SchoolNotice(
+                school_id=school.id,
+                title="Welcome to Katheer School Portal",
+                body="Academic records, CBT assessments, PIN controls, and fee summaries are active.",
+                audience="ALL",
+            )
+        )
+
+    db.commit()
+
+
+@app.on_event("startup")
+def on_startup():
+    ensure_schema_columns()
+    db = SessionLocal()
+    try:
+        seed_initial_data(db)
+    finally:
+        db.close()
+
+
+# ---------------------------------------------------------------------------
+# Pydantic Request Schemas
+# ---------------------------------------------------------------------------
+
+class StaffLoginRequest(BaseModel):
+    school_code: str = Field(..., min_length=1)
+    identifier: str = Field(..., min_length=1)
+    pin_or_password: str = Field(..., min_length=1)
+
+
+class StudentParentLoginRequest(BaseModel):
+    school_code: str = Field(..., min_length=1)
+    admission_number: str = Field(..., min_length=1)
+    result_pin: Optional[str] = None
+
+
+class SchoolCreateRequest(BaseModel):
+    school_code: Optional[str] = None
+    code: Optional[str] = None
+    name: str = Field(..., min_length=2)
+    motto: Optional[str] = None
+    address: Optional[str] = None
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    logo_data: Optional[str] = None
+    billing_currency: str = "NGN"
+    annual_price_usd: float = 300.0
+    annual_price_ngn: float = 300000.0
+    license_days: int = 365
+    admin_name: Optional[str] = None
+    admin_full_name: Optional[str] = None
+    admin_pin: str = "1234"
+
+
+class SchoolBrandingUpdateRequest(BaseModel):
+    name: Optional[str] = None
+    motto: Optional[str] = None
+    address: Optional[str] = None
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    logo_data: Optional[str] = None
+    current_session: Optional[str] = None
+    current_term: Optional[str] = None
+    closing_date: Optional[str] = None
+    resumption_date: Optional[str] = None
+
+
+class SubscriptionRenewRequest(BaseModel):
+    add_days: int = Field(default=365, ge=1)
+    payment_amount: Optional[float] = None
+    annual_price_ngn: Optional[float] = None
+    annual_price_usd: Optional[float] = None
+    payment_method: str = "Bank Transfer"
+    reference_code: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class StaffCreateRequest(BaseModel):
+    full_name: str = Field(..., min_length=2)
+    role: str = Field(..., min_length=2)
+    custom_pin_code: str = Field(..., min_length=1)
+    staff_or_admission_code: Optional[str] = None
+    email: Optional[str] = None
+    phone: Optional[str] = None
+
+
+class StaffUpdateRequest(BaseModel):
+    full_name: Optional[str] = None
+    role: Optional[str] = None
+    custom_pin_code: Optional[str] = None
+    is_active: Optional[bool] = None
+
+
+class ClassCreateRequest(BaseModel):
+    name: str = Field(..., min_length=1)
+    section: str = "JSS"
+    capacity: int = 40
+    form_teacher_id: Optional[int] = None
+
+
+class SubjectCreateRequest(BaseModel):
+    name: str = Field(..., min_length=1)
+    code: Optional[str] = None
+    class_id: Optional[int] = None
+    teacher_id: Optional[int] = None
+    max_score: int = 100
+
+
+class BatchSubjectItem(BaseModel):
+    name: str = Field(..., min_length=1)
+    code: Optional[str] = None
+    class_id: Optional[int] = None
+    teacher_id: Optional[int] = None
+    max_score: int = Field(default=100, ge=1)
+
+
+class BatchSubjectCreateRequest(BaseModel):
+    school_id: Optional[int] = None
+    class_id: Optional[int] = None
+    subjects: List[BatchSubjectItem] = Field(..., min_length=1)
+
+
+class StudentCreateRequest(BaseModel):
+    admission_number: str = Field(..., min_length=1)
+    full_name: str = Field(..., min_length=2)
+    class_id: Optional[int] = None
+    gender: Optional[str] = None
+    date_of_birth: Optional[str] = None
+    passport_data: Optional[str] = None
+    parent_name: Optional[str] = None
+    parent_phone: Optional[str] = None
+    parent_whatsapp: Optional[str] = None
+    parent_email: Optional[str] = None
+
+
+class StudentLifecycleRequest(BaseModel):
+    lifecycle_status: str = Field(..., min_length=2)
+    to_class_id: Optional[int] = None
+    remarks: Optional[str] = None
+
+
+class ReportCardLockRequest(BaseModel):
+    school_id: Optional[int] = None
+    student_id: Optional[int] = None
+    class_id: Optional[int] = None
+    session_label: Optional[str] = None
+    term_label: Optional[str] = None
+    is_locked: bool
+    reason: Optional[str] = None
+
+
+class PinGenerateRequest(BaseModel):
+    school_id: Optional[int] = None
+    class_id: Optional[int] = None
+    pin_type: str = "both"
+
+
+class PinToggleRequest(BaseModel):
+    school_id: Optional[int] = None
+    class_id: Optional[int] = None
+    student_ids: Optional[List[int]] = None
+    result_pin_active: Optional[bool] = None
+    cbt_pin_active: Optional[bool] = None
+
+
+class GateActionRequest(BaseModel):
+    staff_user_id: int
+    action: str = "SIGN_IN"
+    notes: Optional[str] = None
+
+
+class ClassroomEnterRequest(BaseModel):
+    class_id: int
+    subject_id: Optional[int] = None
+    topic_taught: Optional[str] = None
+
+
+class ClassroomExitRequest(BaseModel):
+    session_log_id: int
+
+
+class TimetableCreateRequest(BaseModel):
+    day_of_week: str
+    period_number: int = 1
+    period_label: Optional[str] = None
+    class_id: int
+    subject_id: Optional[int] = None
+    teacher_id: Optional[int] = None
+    start_time: str = "08:00"
+    end_time: str = "08:40"
+
+
+class LessonNoteCreateRequest(BaseModel):
+    class_id: int
+    subject_id: int
+    week_number: int = 1
+    title: str
+    content: str
+    scheme_item_id: Optional[int] = None
+
+
+class LessonNoteReviewRequest(BaseModel):
+    vp_status: str = "APPROVED"
+    vp_remark: Optional[str] = None
+
+
+class CbtTestCreateRequest(BaseModel):
+    title: str
+    class_id: int
+    subject_id: int
+    exam_type: str = "CA"
+    duration_minutes: int = 30
+    sync_target: str = "CA1"
+    show_result_immediately: bool = True
+
+
+class CbtQuestionCreateRequest(BaseModel):
+    question_order: int = 1
+    question_text: str
+    option_a: str
+    option_b: str
+    option_c: str
+    option_d: str
+    correct_option: str
+    marks: float = 1.0
+
+
+class CbtAdminControlRequest(BaseModel):
+    is_active: Optional[bool] = None
+    is_locked: Optional[bool] = None
+
+
+class CbtVerifyPinRequest(BaseModel):
+    school_code: Optional[str] = None
+    school_id: Optional[int] = None
+    admission_number: str
+    cbt_pin: str
+    test_id: Optional[int] = None
+
+
+class CbtAnswerItem(BaseModel):
+    question_id: int
+    selected_option: Optional[str] = None
+
+
+class CbtSubmitRequest(BaseModel):
+    student_id: int
+    answers: List[CbtAnswerItem] = Field(default_factory=list)
+
+
+class ScoreCreateRequest(BaseModel):
+    student_id: int
+    class_id: int
+    subject_id: int
+    ca1_score: float = 0.0
+    ca2_score: float = 0.0
+    exam_score: float = 0.0
+
+
+class FeeAccountCreateRequest(BaseModel):
+    student_id: int
+    current_term_bill: float = 0.0
+    balance_brought_forward: float = 0.0
+    discount_amount: float = 0.0
+    discount_reason: Optional[str] = None
+
+
+class FeePaymentCreateRequest(BaseModel):
+    student_id: int
+    amount_paid: float
+    payment_method: str = "Bank Transfer"
+    reference_code: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class FeeReminderRequest(BaseModel):
+    student_id: int
+    channel: str = "WHATSAPP"
+
+
+class DisciplineCreateRequest(BaseModel):
+    student_id: int
+    category: str = "CONDUCT"
+    severity: str = "MINOR"
+    description: str
+    action_taken: Optional[str] = None
+
+
+# ---------------------------------------------------------------------------
+# Public & Authentication Endpoints
+# ---------------------------------------------------------------------------
+
+@app.get("/api/health")
+def health_check():
+    return {"status": "ok", "service": "Katheer School Portal API"}
+
+
+@app.get("/api/schools/public/{school_code}")
+def get_public_school(school_code: str, db: Session = Depends(get_db)):
+    clean = (school_code or "").strip().upper()
+    school = db.query(School).filter(School.school_code == clean).first()
+    if not school:
+        raise HTTPException(status_code=404, detail="School not found.")
+    return {
+        "id": school.id,
+        "school_code": school.school_code,
+        "name": school.name,
+        "motto": school.motto,
+        "address": school.address,
+        "phone": school.phone,
+        "logo_data": school.logo_data,
+        "current_session": school.current_session,
+        "current_term": school.current_term,
+    }
+
+
+@app.post("/api/auth/staff-login")
+def staff_login(payload: StaffLoginRequest, db: Session = Depends(get_db)):
+    code = payload.school_code.strip().upper()
     ident = payload.identifier.strip()
+    secret = payload.pin_or_password.strip()
+
+    school = db.query(School).filter(School.school_code == code).first()
+    if not school or not school.is_active:
+        raise HTTPException(status_code=401, detail="Invalid school code or inactive school.")
+
     user = (
         db.query(User)
         .filter(
             User.school_id == school.id,
-            User.is_deleted.is_(False),
-            or_(
-                User.email == ident,
-                User.staff_or_admission_code == ident,
-                User.full_name.ilike(ident),
-            ),
+            User.is_deleted == False,  # noqa: E712
+            (User.email.ilike(ident))
+            | (User.staff_or_admission_code.ilike(ident))
+            | (User.full_name.ilike(ident)),
         )
         .first()
     )
     if not user or not user.is_active:
-        raise HTTPException(status_code=401, detail="Account not found or inactive.")
+        raise HTTPException(status_code=401, detail="Invalid staff credentials.")
 
-    pin_or_pw = payload.pin_or_password.strip()
-    valid_custom_pin = bool(user.custom_pin_code and user.custom_pin_code.strip() == pin_or_pw)
-    valid_hash = verify_secret(pin_or_pw, user.password_hash)
-
-    if not (valid_custom_pin or valid_hash):
+    pin_match = bool(user.custom_pin_code and secret == user.custom_pin_code)
+    pwd_match = verify_secret(secret, user.password_hash)
+    if not (pin_match or pwd_match):
         raise HTTPException(status_code=401, detail="Invalid PIN or password.")
 
     user.last_login_at = datetime.utcnow()
-    log_audit(db, school.id, user, "LOGIN", "User", user.id, f"Role {user.role} ({user.full_name}) logged in.")
     db.commit()
 
-    token = create_access_token({"user_id": user.id, "school_id": school.id, "role": user.role})
+    role_lower = (user.role or "teacher").lower()
+    is_super = role_lower == "super_admin"
+    token = create_access_token(
+        {
+            "mode": "staff",
+            "user_id": user.id,
+            "school_id": school.id,
+            "role": role_lower,
+            "is_super_admin": is_super,
+            "full_name": user.full_name,
+        }
+    )
+
     return {
         "access_token": token,
         "token_type": "bearer",
+        "mode": "staff",
         "user": {
             "id": user.id,
             "school_id": school.id,
             "full_name": user.full_name,
-            "role": user.role,
+            "role": role_lower,
+            "is_super_admin": is_super,
             "staff_or_admission_code": user.staff_or_admission_code,
-            "custom_pin_code": user.custom_pin_code,
         },
         "school": serialize_school(school),
     }
 
 
-@app.post("/api/auth/logout")
-def staff_logout(
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    log_audit(
-        db,
-        current_user.school_id,
-        current_user,
-        "LOGOUT",
-        "User",
-        current_user.id,
-        f"Role {current_user.role} ({current_user.full_name}) logged out.",
-    )
-    db.commit()
-    return {"status": "ok"}
+@app.post("/api/auth/student-parent-login")
+def student_parent_login(payload: StudentParentLoginRequest, db: Session = Depends(get_db)):
+    code = payload.school_code.strip().upper()
+    adm_no = payload.admission_number.strip()
+    pin = (payload.result_pin or "").strip()
 
-
-@app.post("/api/auth/student-portal")
-def student_portal_access(payload: StudentPortalLoginRequest, db: Session = Depends(get_db)):
-    school = (
-        db.query(School)
-        .filter(School.school_code == payload.school_code.strip().upper(), School.is_active.is_(True))
-        .first()
-    )
-    if not school:
-        raise HTTPException(status_code=404, detail="Invalid school code.")
-
-    ensure_active_subscription(school)
+    school = db.query(School).filter(School.school_code == code).first()
+    if not school or not school.is_active:
+        raise HTTPException(status_code=401, detail="Invalid school code.")
 
     student = (
         db.query(Student)
-        .filter(
-            Student.school_id == school.id,
-            Student.admission_number.ilike(payload.admission_number.strip()),
-        )
+        .filter(Student.school_id == school.id, Student.admission_number.ilike(adm_no))
         .first()
     )
     if not student:
         raise HTTPException(status_code=404, detail="Student admission number not found.")
-    if student.lifecycle_status == "INACTIVE":
-        raise HTTPException(status_code=403, detail="This student record is currently deactivated.")
 
-    if not student.result_pin_active:
-        raise HTTPException(status_code=403, detail="Result PIN is currently inactive.")
-    if not student.result_pin or not payload.result_pin or student.result_pin.strip() != payload.result_pin.strip():
-        raise HTTPException(status_code=401, detail="Invalid result PIN.")
+    if student.result_pin and student.result_pin_active:
+        if not pin or pin != student.result_pin:
+            raise HTTPException(status_code=401, detail="Valid active Result PIN is required.")
 
+    class_name = student.school_class.name if student.school_class else None
     token = create_access_token(
         {
+            "mode": "student_parent",
             "student_id": student.id,
             "school_id": school.id,
-            "role": "student_parent",
+            "role": "parent",
+            "full_name": student.full_name,
         }
     )
-    cls = db.query(SchoolClass).filter(SchoolClass.id == student.class_id).first() if student.class_id else None
+
     return {
         "access_token": token,
         "token_type": "bearer",
+        "mode": "student_parent",
         "student": {
             "id": student.id,
             "school_id": school.id,
+            "class_id": student.class_id,
+            "class_name": class_name,
             "admission_number": student.admission_number,
             "full_name": student.full_name,
-            "class_id": student.class_id,
-            "class_name": cls.name if cls else "Unassigned",
-            "gender": student.gender,
-            "date_of_birth": student.date_of_birth,
-            "passport_data": student.passport_data,
-            "parent_name": student.parent_name,
-            "lifecycle_status": student.lifecycle_status,
         },
-        "school": {
-            "id": school.id,
-            "school_code": school.school_code,
-            "name": school.name or DEFAULT_SCHOOL_NAME,
-            "motto": school.motto,
-            "address": school.address,
-            "phone": school.phone,
-            "email": school.email,
-            "logo_data": school.logo_data,
-            "current_session": school.current_session,
-            "current_term": school.current_term,
-            "closing_date": school.closing_date,
-            "resumption_date": school.resumption_date,
-        },
+        "school": serialize_school(school),
     }
 
 
-# --- Result & CBT PINs Router ---
-pin_router = APIRouter(prefix="/api/pins", tags=["Result & CBT PINs"])
+# ---------------------------------------------------------------------------
+# Schools & Subscription Endpoints
+# ---------------------------------------------------------------------------
 
-
-class PinGeneratePayload(BaseModel):
-    school_id: Optional[int] = None
-    class_id: Optional[int] = None
-    student_ids: Optional[list[int]] = None
-    target: str = Field(default="both", pattern="^(result|cbt|both)$")
-    only_missing: bool = False
-    activate: bool = True
-    pin_length: int = Field(default=8, ge=6, le=16)
-
-
-class PinTogglePayload(BaseModel):
-    school_id: Optional[int] = None
-    class_id: Optional[int] = None
-    student_ids: Optional[list[int]] = None
-    result_pin_active: Optional[bool] = None
-    cbt_pin_active: Optional[bool] = None
-
-
-def _make_pin(length: int = 8) -> str:
-    clean = "".join(c for c in (string.ascii_uppercase + string.digits) if c not in {"O", "0", "I", "1"})
-    return "".join(secrets.choice(clean) for _ in range(length))
-
-
-def _resolve_pin_school_id(current_user: User, db: Session, requested_school_id: Optional[int]) -> int:
-    role = (getattr(current_user, "role", "") or "").lower()
-    if role in {"super_admin", "platform_owner"} and requested_school_id:
-        resolve_school_or_404(db, requested_school_id)
-        return int(requested_school_id)
-    user_school_id = getattr(current_user, "school_id", None)
-    if requested_school_id and user_school_id is not None and int(user_school_id) != int(requested_school_id):
-        raise HTTPException(status_code=403, detail="Access denied for this school.")
-    sid = requested_school_id or user_school_id
-    if not sid:
-        raise HTTPException(status_code=400, detail="Valid school_id is required.")
-    return int(sid)
-
-
-def _target_students(db: Session, school_id: int, class_id: Optional[int], student_ids: Optional[list[int]]):
-    q = db.query(Student).filter(Student.school_id == school_id)
-    if class_id is not None:
-        q = q.filter(Student.class_id == class_id)
-    if student_ids:
-        q = q.filter(Student.id.in_(student_ids))
-    return q.all()
-
-
-@pin_router.post("/generate")
-def generate_student_pins(
-    payload: PinGeneratePayload,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(
-        require_roles(["school_admin", "super_admin", "platform_owner", "admin", "owner", "vp", "bursar"])
-    ),
-):
-    sid = _resolve_pin_school_id(current_user, db, payload.school_id)
-    school = resolve_school_or_404(db, sid)
-    ensure_active_subscription(school, current_user)
-
-    students = _target_students(db, sid, payload.class_id, payload.student_ids)
-    if not students:
-        return {
-            "status": "ok",
-            "matched": 0,
-            "updated": 0,
-            "message": "No students found in the selected scope.",
-        }
-
-    updated = 0
-    for s in students:
-        changed = False
-        if payload.target in ("result", "both") and (not payload.only_missing or not s.result_pin):
-            s.result_pin = _make_pin(payload.pin_length)
-            if payload.activate:
-                s.result_pin_active = True
-            changed = True
-        if payload.target in ("cbt", "both") and (not payload.only_missing or not s.cbt_pin):
-            s.cbt_pin = _make_pin(payload.pin_length)
-            if payload.activate:
-                s.cbt_pin_active = True
-            changed = True
-        if changed:
-            updated += 1
-
-    log_audit(
-        db,
-        sid,
-        current_user,
-        "GENERATE_PINS",
-        "StudentPin",
-        payload.class_id or "ALL",
-        f"Generated {payload.target.upper()} PINs for {updated}/{len(students)} student(s)",
-    )
-    db.commit()
-    return {
-        "status": "ok",
-        "matched": len(students),
-        "updated": updated,
-        "message": f"Generated {payload.target.upper()} PINs for {updated} student(s).",
-    }
-
-
-@pin_router.post("/toggle")
-def toggle_student_pins(
-    payload: PinTogglePayload,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(
-        require_roles(["school_admin", "super_admin", "platform_owner", "admin", "owner", "vp", "bursar"])
-    ),
-):
-    sid = _resolve_pin_school_id(current_user, db, payload.school_id)
-    school = resolve_school_or_404(db, sid)
-    ensure_active_subscription(school, current_user)
-
-    if payload.result_pin_active is None and payload.cbt_pin_active is None:
-        raise HTTPException(status_code=400, detail="Specify result_pin_active and/or cbt_pin_active.")
-
-    students = _target_students(db, sid, payload.class_id, payload.student_ids)
-    if not students:
-        return {
-            "status": "ok",
-            "matched": 0,
-            "updated": 0,
-            "result_pin_active": payload.result_pin_active,
-            "cbt_pin_active": payload.cbt_pin_active,
-            "message": "No students found in the selected scope.",
-        }
-
-    for s in students:
-        if payload.result_pin_active is not None:
-            if payload.result_pin_active and not s.result_pin:
-                s.result_pin = _make_pin(8)
-            s.result_pin_active = payload.result_pin_active
-        if payload.cbt_pin_active is not None:
-            if payload.cbt_pin_active and not s.cbt_pin:
-                s.cbt_pin = _make_pin(8)
-            s.cbt_pin_active = payload.cbt_pin_active
-
-    log_audit(
-        db,
-        sid,
-        current_user,
-        "TOGGLE_PINS",
-        "StudentPin",
-        payload.class_id or "ALL",
-        f"Updated PIN states for {len(students)} student(s) (result={payload.result_pin_active}, cbt={payload.cbt_pin_active})",
-    )
-    db.commit()
-    return {
-        "status": "ok",
-        "matched": len(students),
-        "updated": len(students),
-        "result_pin_active": payload.result_pin_active,
-        "cbt_pin_active": payload.cbt_pin_active,
-        "message": f"Updated PIN status for {len(students)} student(s).",
-    }
-
-
-@pin_router.get("/slips")
-def list_pin_slips(
-    school_id: Optional[int] = None,
-    class_id: Optional[int] = None,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(
-        require_roles(["school_admin", "super_admin", "platform_owner", "admin", "owner", "vp", "bursar"])
-    ),
-):
-    sid = _resolve_pin_school_id(current_user, db, school_id)
-    students = _target_students(db, sid, class_id, None)
-    classes_map = {c.id: c.name for c in db.query(SchoolClass).filter(SchoolClass.school_id == sid).all()}
-    return [
-        {
-            "id": s.id,
-            "full_name": s.full_name,
-            "admission_number": s.admission_number,
-            "class_id": s.class_id,
-            "class_name": classes_map.get(s.class_id, "Unassigned"),
-            "result_pin": s.result_pin,
-            "result_pin_active": bool(s.result_pin_active),
-            "cbt_pin": s.cbt_pin,
-            "cbt_pin_active": bool(s.cbt_pin_active),
-        }
-        for s in students
-    ]
-
-
-app.include_router(pin_router)
-
-
-# --- Super Admin / Owner Overview & Branding Lock ---
-@app.get("/api/owner/overview")
-def owner_overview(
-    reminder_days: int = Query(default=30, ge=1, le=90),
-    current_user: User = Depends(require_roles(["super_admin"])),
-    db: Session = Depends(get_db),
-):
-    schools = db.query(School).order_by(School.id.asc()).all()
-    payments = db.query(SubscriptionPayment).order_by(SubscriptionPayment.id.desc()).limit(100).all()
-    schools_map = {s.id: s for s in schools}
-
-    summaries = [build_subscription_summary(s, reminder_days) for s in schools]
-    active_count = sum(1 for item in summaries if item["license_status"] == "ACTIVE" and not item["is_expiring_soon"])
-    expiring_soon_count = sum(1 for item in summaries if item["is_expiring_soon"])
-    expired_count = sum(1 for item in summaries if item["is_expired"])
-    suspended_count = sum(1 for item in summaries if item["license_status"] == "SUSPENDED")
-
-    return {
-        "kpis": {
-            "total_schools": len(schools),
-            "active_schools": active_count,
-            "expiring_soon": expiring_soon_count,
-            "expired_schools": expired_count,
-            "suspended_schools": suspended_count,
-        },
-        "billing_details": load_platform_billing_details(),
-        "schools": [
-            {
-                **item,
-                "logo_data": schools_map[item["school_id"]].logo_data,
-                "current_session": schools_map[item["school_id"]].current_session,
-                "current_term": schools_map[item["school_id"]].current_term,
-                "is_active": schools_map[item["school_id"]].is_active,
-            }
-            for item in summaries
-        ],
-        "recent_payments": [
-            {
-                "id": p.id,
-                "school_id": p.school_id,
-                "school_name": schools_map[p.school_id].name if p.school_id in schools_map else DEFAULT_SCHOOL_NAME,
-                "amount": float(p.amount),
-                "currency": p.currency,
-                "billing_cycle": p.billing_cycle,
-                "payment_method": p.payment_method,
-                "reference_code": p.reference_code,
-                "days_added": p.days_added,
-                "paid_at": p.paid_at.isoformat(),
-            }
-            for p in payments
-        ],
-    }
-
-
-@app.put("/api/owner/schools/{school_id}/branding")
-@app.put("/api/schools/{school_id}/branding")
-def owner_update_school_branding(
-    school_id: int,
-    payload: OwnerBrandingUpdateRequest,
-    current_user: User = Depends(require_roles(["super_admin"])),
-    db: Session = Depends(get_db),
-):
-    school = resolve_school_or_404(db, school_id)
-    updates = payload.model_dump(exclude_unset=True)
-
-    if "school_code" in updates and updates["school_code"]:
-        normalized_code = updates["school_code"].strip().upper()
-        conflict = (
-            db.query(School)
-            .filter(School.school_code == normalized_code, School.id != school.id)
-            .first()
-        )
-        if conflict:
-            raise HTTPException(status_code=400, detail="School code already in use.")
-        updates["school_code"] = normalized_code
-
-    if "name" in updates and updates["name"]:
-        updates["name"] = updates["name"].strip()
-
-    for field, value in updates.items():
-        setattr(school, field, value)
-
-    if "is_active" in updates and not updates["is_active"] and "license_status" not in updates:
-        school.license_status = "SUSPENDED"
-    elif "is_active" in updates and updates["is_active"] and school.license_status == "SUSPENDED":
-        school.license_status = "ACTIVE"
-
-    log_audit(db, school.id, current_user, "OWNER_UPDATE_BRANDING", "School", school.id, "Super Admin updated branding/identity")
-    db.commit()
-    db.refresh(school)
-    return serialize_school(school)
-
-
-@app.put("/api/schools/{school_id}/term-settings")
-def update_school_term_settings(
-    school_id: int,
-    payload: SchoolTermSettingsRequest,
-    current_user: User = Depends(require_roles(["admin", "vp", "super_admin"])),
-    db: Session = Depends(get_db),
-):
-    sid = target_school_id(current_user, db, school_id)
-    school = resolve_school_or_404(db, sid)
-    ensure_active_subscription(school, current_user)
-    updates = payload.model_dump(exclude_unset=True)
-    for field, value in updates.items():
-        setattr(school, field, value)
-    log_audit(db, school.id, current_user, "UPDATE_TERM_SETTINGS", "School", school.id, "Updated session/term dates")
-    db.commit()
-    return {
-        "id": school.id,
-        "current_session": school.current_session,
-        "current_term": school.current_term,
-        "closing_date": school.closing_date,
-        "resumption_date": school.resumption_date,
-    }
-
-
-# --- Multi-School Provisioning & Subscription ---
 @app.get("/api/schools")
 def list_schools(
-    current_user: User = Depends(require_roles(["super_admin", "admin", "vp", "bursar", "teacher"])),
     db: Session = Depends(get_db),
+    session: dict = Depends(get_current_session),
 ):
-    if current_user.role == "super_admin":
+    if is_super_admin(session):
         schools = db.query(School).order_by(School.id.asc()).all()
-    else:
-        schools = db.query(School).filter(School.id == current_user.school_id).all()
+        return [serialize_school(s) for s in schools]
+    school_id = resolve_school_id(session)
+    school = db.query(School).filter(School.id == school_id).first()
+    return [serialize_school(school)] if school else []
 
-    return [serialize_school(s) for s in schools]
 
-@app.post("/api/schools", status_code=status.HTTP_201_CREATED)
+@app.post("/api/schools", status_code=201)
 def create_school(
     payload: SchoolCreateRequest,
-    current_user: User = Depends(require_roles(["super_admin"])),
     db: Session = Depends(get_db),
+    session: dict = Depends(require_roles("super_admin", "admin")),
 ):
-    code = payload.school_code.strip().upper()
-    if db.query(School).filter(School.school_code == code).first():
+    raw_code = (payload.school_code or payload.code or "").strip().upper()
+    if not raw_code:
+        raise HTTPException(status_code=400, detail="School code is required.")
+    if db.query(School).filter(School.school_code == raw_code).first():
         raise HTTPException(status_code=400, detail="School code already exists.")
 
     school = School(
-        school_code=code,
-        name=(payload.name or DEFAULT_SCHOOL_NAME).strip(),
+        school_code=raw_code,
+        name=payload.name.strip(),
         motto=payload.motto,
         address=payload.address,
         phone=payload.phone,
         email=payload.email,
-        primary_color=payload.primary_color,
-        current_session=payload.current_session,
-        current_term=payload.current_term,
-        subscription_plan=payload.subscription_plan,
-        billing_currency=payload.billing_currency.upper(),
-        annual_price_usd=payload.annual_price_usd,
-        annual_price_ngn=payload.annual_price_ngn,
-        ngn_per_usd=payload.ngn_per_usd,
+        logo_data=payload.logo_data,
+        billing_currency=(payload.billing_currency or "NGN").upper(),
+        annual_price_usd=Decimal(str(payload.annual_price_usd)),
+        annual_price_ngn=Decimal(str(payload.annual_price_ngn)),
         license_status="ACTIVE",
-        license_expires_at=datetime.utcnow() + timedelta(days=payload.license_days),
+        license_expires_at=datetime.utcnow() + timedelta(days=max(1, payload.license_days)),
         is_active=True,
     )
     db.add(school)
     db.flush()
 
+    admin_full_name = (payload.admin_full_name or payload.admin_name or "School Administrator").strip()
     admin_user = User(
         school_id=school.id,
-        full_name=payload.admin_name.strip(),
-        email=payload.admin_email.strip(),
-        staff_or_admission_code=f"{code}-ADM1",
+        full_name=admin_full_name,
+        email=payload.email,
+        phone=payload.phone,
+        staff_or_admission_code=f"{raw_code}-ADM",
         role="admin",
-        custom_pin_code=payload.admin_pin.strip(),
-        password_hash=hash_secret(payload.admin_pin.strip()),
+        custom_pin_code=payload.admin_pin,
+        password_hash=hash_secret(payload.admin_pin),
         is_active=True,
     )
     db.add(admin_user)
-    log_audit(db, school.id, current_user, "CREATE_SCHOOL", "School", school.id, f"Onboarded {school.name}")
-    db.commit()
-    db.refresh(school)
-    return {"id": school.id, "school_code": school.school_code, "name": school.name, "school": serialize_school(school)}
-
-
-@app.get("/api/schools/{school_id}/subscription/status")
-def get_school_subscription_status(
-    school_id: int,
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    sid = target_school_id(current_user, db, school_id)
-    school = resolve_school_or_404(db, sid)
-    return build_subscription_summary(school)
-
-
-@app.post("/api/schools/{school_id}/subscription/renew")
-def school_self_service_renew(
-    school_id: int,
-    payload: SelfServiceRenewalRequest,
-    current_user: User = Depends(require_roles(["super_admin"])),
-    db: Session = Depends(get_db),
-):
-    sid = target_school_id(current_user, db, school_id)
-    school = resolve_school_or_404(db, sid)
-
-    currency = (school.billing_currency or "NGN").upper()
-    amount = (
-        Decimal(school.annual_price_usd or 0)
-        if currency == "USD"
-        else Decimal(school.annual_price_ngn or 300000)
-    )
-    ref = payload.reference_code or f"REN-{school.school_code}-{secrets.token_hex(4).upper()}"
-    days = max(1, payload.days_to_add)
-
-    base_expiry = (
-        school.license_expires_at
-        if (school.license_expires_at and school.license_expires_at > datetime.utcnow())
-        else datetime.utcnow()
-    )
-    school.license_expires_at = base_expiry + timedelta(days=days)
-    school.license_status = "ACTIVE"
-    school.is_active = True
-
-    payment = SubscriptionPayment(
-        school_id=school.id,
-        amount=amount,
-        currency=currency,
-        billing_cycle="ANNUAL" if days >= 300 else "CUSTOM",
-        payment_method=payload.payment_method,
-        reference_code=ref,
-        days_added=days,
-        notes=payload.notes or "Subscription renewal recorded by Super Admin",
-        recorded_by_user_id=current_user.id,
-    )
-    db.add(payment)
-    db.flush()
-    log_audit(db, school.id, current_user, "SUBSCRIPTION_RENEWAL", "SubscriptionPayment", payment.id, f"Ref {ref}, +{days} days")
-    db.commit()
-    return {
-        "reference_code": ref,
-        "amount_charged": float(amount),
-        "currency": currency,
-        "subscription": build_subscription_summary(school),
-    }
-
-
-@app.post("/api/schools/{school_id}/subscription")
-def update_school_subscription(
-    school_id: int,
-    payload: SubscriptionUpdateRequest,
-    current_user: User = Depends(require_roles(["super_admin"])),
-    db: Session = Depends(get_db),
-):
-    sid = target_school_id(current_user, db, school_id)
-    school = resolve_school_or_404(db, sid)
-
-    if payload.subscription_plan is not None:
-        school.subscription_plan = payload.subscription_plan
-    if payload.billing_currency is not None:
-        school.billing_currency = payload.billing_currency.upper()
-    if payload.annual_price_usd is not None:
-        school.annual_price_usd = payload.annual_price_usd
-    if payload.annual_price_ngn is not None:
-        school.annual_price_ngn = payload.annual_price_ngn
-    if payload.ngn_per_usd is not None:
-        school.ngn_per_usd = payload.ngn_per_usd
-    if payload.license_status is not None:
-        school.license_status = payload.license_status.upper()
-
-    base_expiry = (
-        school.license_expires_at
-        if (school.license_expires_at and school.license_expires_at > datetime.utcnow())
-        else datetime.utcnow()
-    )
-    if payload.add_days > 0:
-        school.license_expires_at = base_expiry + timedelta(days=payload.add_days)
-        school.license_status = "ACTIVE"
-        school.is_active = True
-
-    if payload.payment_amount and payload.payment_amount > 0:
-        db.add(
-            SubscriptionPayment(
-                school_id=school.id,
-                amount=payload.payment_amount,
-                currency=(school.billing_currency or "NGN").upper(),
-                billing_cycle="ANNUAL" if payload.add_days >= 300 else "TERMLY",
-                payment_method=payload.payment_method,
-                reference_code=payload.reference_code or f"SUB-{secrets.token_hex(4).upper()}",
-                days_added=payload.add_days,
-                notes=payload.notes,
-                recorded_by_user_id=current_user.id,
-            )
-        )
-
-    log_audit(db, school.id, current_user, "UPDATE_SUBSCRIPTION", "School", school.id, f"Added {payload.add_days} days")
+    record_audit(db, school.id, session, "CREATE_SCHOOL", "school", school.id, f"Created school {school.name}")
     db.commit()
     db.refresh(school)
     return serialize_school(school)
 
 
-# --- Staff Management & Custom Admin-Entered PINs ---
+@app.put("/api/schools/{school_id}/branding")
+def update_school_branding(
+    school_id: int,
+    payload: SchoolBrandingUpdateRequest,
+    db: Session = Depends(get_db),
+    session: dict = Depends(require_roles("super_admin", "admin")),
+):
+    target_id = resolve_school_id(session, school_id)
+    school = db.query(School).filter(School.id == target_id).first()
+    if not school:
+        raise HTTPException(status_code=404, detail="School not found.")
+
+    for field in [
+        "name",
+        "motto",
+        "address",
+        "phone",
+        "email",
+        "logo_data",
+        "current_session",
+        "current_term",
+        "closing_date",
+        "resumption_date",
+    ]:
+        val = getattr(payload, field)
+        if val is not None:
+            setattr(school, field, val)
+
+    record_audit(db, school.id, session, "UPDATE_SCHOOL_BRANDING", "school", school.id, "Updated school settings")
+    db.commit()
+    db.refresh(school)
+    return serialize_school(school)
+
+
+@app.post("/api/schools/{school_id}/subscription")
+def renew_school_subscription(
+    school_id: int,
+    payload: SubscriptionRenewRequest,
+    db: Session = Depends(get_db),
+    session: dict = Depends(require_roles("super_admin", "admin")),
+):
+    target_id = resolve_school_id(session, school_id)
+    school = db.query(School).filter(School.id == target_id).first()
+    if not school:
+        raise HTTPException(status_code=404, detail="School not found.")
+
+    if payload.annual_price_ngn is not None:
+        school.annual_price_ngn = Decimal(str(payload.annual_price_ngn))
+    if payload.annual_price_usd is not None:
+        school.annual_price_usd = Decimal(str(payload.annual_price_usd))
+
+    base_dt = school.license_expires_at if (school.license_expires_at and school.license_expires_at > datetime.utcnow()) else datetime.utcnow()
+    school.license_expires_at = base_dt + timedelta(days=max(1, payload.add_days))
+    school.license_status = "ACTIVE"
+
+    amt = payload.payment_amount
+    if amt is None:
+        amt = float(school.annual_price_ngn if school.billing_currency == "NGN" else school.annual_price_usd)
+
+    payment = SubscriptionPayment(
+        school_id=school.id,
+        amount=Decimal(str(amt)),
+        currency=school.billing_currency or "NGN",
+        days_added=payload.add_days,
+        payment_method=payload.payment_method,
+        reference_code=payload.reference_code,
+        notes=payload.notes,
+        recorded_by_user_id=session.get("user_id"),
+    )
+    db.add(payment)
+    record_audit(
+        db,
+        school.id,
+        session,
+        "RENEW_SUBSCRIPTION",
+        "subscription",
+        school.id,
+        f"Added {payload.add_days} days ({amt} {school.billing_currency})",
+    )
+    db.commit()
+    db.refresh(school)
+    return serialize_school(school)
+
+
+# ---------------------------------------------------------------------------
+# Staff, Classes & Subjects Endpoints
+# ---------------------------------------------------------------------------
+
 @app.get("/api/staff")
 def list_staff(
-    school_id: Optional[int] = None,
-    current_user: User = Depends(require_roles(["admin", "vp", "bursar"])),
     db: Session = Depends(get_db),
+    session: dict = Depends(require_roles("admin", "vp", "bursar", "super_admin")),
 ):
-    sid = target_school_id(current_user, db, school_id)
-    q = db.query(User).filter(User.school_id == sid, User.is_deleted.is_(False))
-    if (current_user.role or "").lower() != "super_admin":
-        q = q.filter(User.role != "super_admin")
-    rows = q.order_by(User.id.asc()).all()
+    school_id = resolve_school_id(session)
+    users = (
+        db.query(User)
+        .filter(User.school_id == school_id, User.is_deleted == False)  # noqa: E712
+        .order_by(User.id.asc())
+        .all()
+    )
+    if not is_super_admin(session):
+        users = [u for u in users if (u.role or "").lower() != "super_admin"]
     return [
         {
             "id": u.id,
@@ -1117,44 +1018,33 @@ def list_staff(
             "phone": u.phone,
             "staff_or_admission_code": u.staff_or_admission_code,
             "role": u.role,
-            "custom_pin_code": u.custom_pin_code if current_user.role in ("admin", "super_admin") else None,
+            "custom_pin_code": u.custom_pin_code,
             "is_active": u.is_active,
         }
-        for u in rows
+        for u in users
     ]
 
 
-@app.post("/api/staff", status_code=status.HTTP_201_CREATED)
+@app.post("/api/staff", status_code=201)
 def create_staff(
     payload: StaffCreateRequest,
-    current_user: User = Depends(require_roles(["admin"])),
     db: Session = Depends(get_db),
+    session: dict = Depends(require_roles("admin", "super_admin")),
 ):
-    sid = target_school_id(current_user, db, payload.school_id)
-    school = resolve_school_or_404(db, sid)
-    ensure_active_subscription(school, current_user)
-    if (payload.role or "").lower() == "super_admin" and (current_user.role or "").lower() != "super_admin":
-        raise HTTPException(status_code=403, detail="Only Super Admin can create Super Admin accounts.")
-    pin = payload.custom_pin_code.strip()
-
+    school_id = resolve_school_id(session)
     user = User(
-        school_id=sid,
+        school_id=school_id,
         full_name=payload.full_name.strip(),
-        email=payload.email.strip() if payload.email else None,
-        phone=payload.phone.strip() if payload.phone else None,
-        staff_or_admission_code=(
-            payload.staff_or_admission_code.strip()
-            if payload.staff_or_admission_code
-            else f"{payload.role[:3].upper()}-{secrets.token_hex(2).upper()}"
-        ),
-        role=payload.role,
-        custom_pin_code=pin,
-        password_hash=hash_secret(pin),
-        is_active=payload.is_active,
-        is_deleted=False,
+        role=payload.role.strip().lower(),
+        custom_pin_code=payload.custom_pin_code.strip(),
+        password_hash=hash_secret(payload.custom_pin_code.strip()),
+        staff_or_admission_code=payload.staff_or_admission_code,
+        email=payload.email,
+        phone=payload.phone,
+        is_active=True,
     )
     db.add(user)
-    log_audit(db, sid, current_user, "CREATE_STAFF", "User", None, f"Added {user.role}: {user.full_name}")
+    record_audit(db, school_id, session, "CREATE_STAFF", "user", None, f"Created staff {user.full_name} ({user.role})")
     db.commit()
     db.refresh(user)
     return {
@@ -1166,206 +1056,214 @@ def create_staff(
     }
 
 
-@app.put("/api/staff/{staff_id}")
+@app.put("/api/staff/{user_id}")
 def update_staff(
-    staff_id: int,
+    user_id: int,
     payload: StaffUpdateRequest,
-    current_user: User = Depends(require_roles(["admin"])),
     db: Session = Depends(get_db),
+    session: dict = Depends(require_roles("admin", "super_admin")),
 ):
-    user = db.query(User).filter(User.id == staff_id, User.is_deleted.is_(False)).first()
+    school_id = resolve_school_id(session)
+    user = db.query(User).filter(User.id == user_id, User.school_id == school_id, User.is_deleted == False).first()  # noqa: E712
     if not user:
         raise HTTPException(status_code=404, detail="Staff member not found.")
-    if current_user.role != "super_admin" and user.school_id != current_user.school_id:
-        raise HTTPException(status_code=403, detail="Cross-school access denied.")
-    if (user.role or "").lower() == "super_admin" and (current_user.role or "").lower() != "super_admin":
-        raise HTTPException(status_code=403, detail="Only Super Admin can modify Super Admin accounts.")
-
-    updates = payload.model_dump(exclude_unset=True)
-    if "custom_pin_code" in updates and updates["custom_pin_code"]:
-        pin = updates["custom_pin_code"].strip()
-        user.custom_pin_code = pin
-        user.password_hash = hash_secret(pin)
-        updates.pop("custom_pin_code")
-
-    for k, v in updates.items():
-        setattr(user, k, v)
-
-    log_audit(db, user.school_id, current_user, "UPDATE_STAFF", "User", user.id, f"Updated {user.full_name}")
+    if payload.full_name is not None:
+        user.full_name = payload.full_name.strip()
+    if payload.role is not None:
+        user.role = payload.role.strip().lower()
+    if payload.custom_pin_code is not None:
+        user.custom_pin_code = payload.custom_pin_code.strip()
+        user.password_hash = hash_secret(payload.custom_pin_code.strip())
+    if payload.is_active is not None:
+        user.is_active = payload.is_active
     db.commit()
-    return {"id": user.id, "full_name": user.full_name, "role": user.role, "is_active": user.is_active}
+    return {"id": user.id, "is_active": user.is_active}
 
 
-@app.delete("/api/staff/{staff_id}")
+@app.delete("/api/staff/{user_id}")
 def delete_staff(
-    staff_id: int,
-    current_user: User = Depends(require_roles(["admin"])),
+    user_id: int,
     db: Session = Depends(get_db),
+    session: dict = Depends(require_roles("admin", "super_admin")),
 ):
-    user = db.query(User).filter(User.id == staff_id, User.is_deleted.is_(False)).first()
+    school_id = resolve_school_id(session)
+    user = db.query(User).filter(User.id == user_id, User.school_id == school_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="Staff member not found.")
-    if current_user.role != "super_admin" and user.school_id != current_user.school_id:
-        raise HTTPException(status_code=403, detail="Cross-school access denied.")
-    if (user.role or "").lower() == "super_admin" and (current_user.role or "").lower() != "super_admin":
-        raise HTTPException(status_code=403, detail="Only Super Admin can delete Super Admin accounts.")
-    if user.id == current_user.id:
-        raise HTTPException(status_code=400, detail="You cannot delete your own active admin account.")
-
     user.is_deleted = True
     user.is_active = False
     user.deleted_at = datetime.utcnow()
-    log_audit(db, user.school_id, current_user, "DELETE_STAFF", "User", user.id, f"Deleted {user.full_name}")
     db.commit()
-    return {"deleted": True, "id": user.id}
+    return {"deleted": True, "id": user_id}
 
 
-# --- Classes & Subjects ---
 @app.get("/api/classes")
 def list_classes(
-    school_id: Optional[int] = None,
-    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    session: dict = Depends(get_current_session),
 ):
-    sid = target_school_id(current_user, db, school_id)
-    rows = db.query(SchoolClass).filter(SchoolClass.school_id == sid).order_by(SchoolClass.id.asc()).all()
+    school_id = resolve_school_id(session)
+    classes = db.query(SchoolClass).filter(SchoolClass.school_id == school_id, SchoolClass.is_active == True).order_by(SchoolClass.id.asc()).all()  # noqa: E712
     return [
         {
             "id": c.id,
+            "school_id": c.school_id,
             "name": c.name,
             "section": c.section,
-            "form_teacher_id": c.form_teacher_id,
             "capacity": c.capacity,
-            "is_active": c.is_active,
+            "form_teacher_id": c.form_teacher_id,
         }
-        for c in rows
+        for c in classes
     ]
 
 
-@app.post("/api/classes", status_code=status.HTTP_201_CREATED)
+@app.post("/api/classes", status_code=201)
 def create_class(
     payload: ClassCreateRequest,
-    current_user: User = Depends(require_roles(["admin", "vp"])),
     db: Session = Depends(get_db),
+    session: dict = Depends(require_roles("admin", "super_admin")),
 ):
-    sid = target_school_id(current_user, db)
-    school = resolve_school_or_404(db, sid)
-    ensure_active_subscription(school, current_user)
+    school_id = resolve_school_id(session)
     cls = SchoolClass(
-        school_id=sid,
+        school_id=school_id,
         name=payload.name.strip(),
-        section=payload.section.strip(),
-        form_teacher_id=payload.form_teacher_id,
+        section=payload.section.strip() or "JSS",
         capacity=payload.capacity,
+        form_teacher_id=payload.form_teacher_id,
+        is_active=True,
     )
     db.add(cls)
+    record_audit(db, school_id, session, "CREATE_CLASS", "class", None, f"Created class {cls.name}")
     db.commit()
     db.refresh(cls)
-    return {"id": cls.id, "name": cls.name, "section": cls.section}
+    return {"id": cls.id, "name": cls.name, "section": cls.section, "capacity": cls.capacity}
 
 
 @app.get("/api/subjects")
 def list_subjects(
-    school_id: Optional[int] = None,
-    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    session: dict = Depends(get_current_session),
 ):
-    sid = target_school_id(current_user, db, school_id)
-    rows = db.query(Subject).filter(Subject.school_id == sid).order_by(Subject.id.asc()).all()
+    school_id = resolve_school_id(session)
+    subjects = db.query(Subject).filter(Subject.school_id == school_id, Subject.is_active == True).order_by(Subject.id.asc()).all()  # noqa: E712
     return [
         {
             "id": s.id,
+            "school_id": s.school_id,
             "class_id": s.class_id,
             "name": s.name,
             "code": s.code,
             "teacher_id": s.teacher_id,
             "max_score": s.max_score,
         }
-        for s in rows
+        for s in subjects
     ]
 
 
-@app.post("/api/subjects", status_code=status.HTTP_201_CREATED)
+@app.post("/api/subjects", status_code=201)
 def create_subject(
     payload: SubjectCreateRequest,
-    current_user: User = Depends(require_roles(["admin", "vp"])),
     db: Session = Depends(get_db),
+    session: dict = Depends(require_roles("admin", "super_admin")),
 ):
-    sid = target_school_id(current_user, db)
-    school = resolve_school_or_404(db, sid)
-    ensure_active_subscription(school, current_user)
+    school_id = resolve_school_id(session)
     subj = Subject(
-        school_id=sid,
+        school_id=school_id,
         class_id=payload.class_id,
         name=payload.name.strip(),
-        code=payload.code.strip() if payload.code else None,
+        code=(payload.code or "").strip().upper() or None,
         teacher_id=payload.teacher_id,
         max_score=payload.max_score,
+        is_active=True,
     )
     db.add(subj)
+    record_audit(db, school_id, session, "CREATE_SUBJECT", "subject", None, f"Created subject {subj.name}")
     db.commit()
     db.refresh(subj)
-    return {"id": subj.id, "name": subj.name, "class_id": subj.class_id}
+    return {"id": subj.id, "name": subj.name, "code": subj.code, "class_id": subj.class_id, "max_score": subj.max_score}
 
 
-# --- Students, Lifecycle & Passports ---
+@app.post("/api/subjects/batch", status_code=201)
+def create_subjects_batch(
+    payload: BatchSubjectCreateRequest,
+    db: Session = Depends(get_db),
+    session: dict = Depends(require_roles("admin", "super_admin")),
+):
+    school_id = resolve_school_id(session, payload.school_id)
+    created = []
+    for item in payload.subjects:
+        subj = Subject(
+            school_id=school_id,
+            class_id=item.class_id if item.class_id is not None else payload.class_id,
+            name=item.name.strip(),
+            code=(item.code or "").strip().upper() or None,
+            teacher_id=item.teacher_id,
+            max_score=item.max_score,
+            is_active=True,
+        )
+        db.add(subj)
+        created.append(subj)
+    db.flush()
+    record_audit(
+        db,
+        school_id=school_id,
+        session=session,
+        action="BATCH_CREATE_SUBJECTS",
+        entity_type="subject",
+        entity_id="batch",
+        details=f"Created {len(created)} subjects",
+    )
+    db.commit()
+    return {
+        "created_count": len(created),
+        "subjects": [
+            {
+                "id": s.id,
+                "school_id": s.school_id,
+                "class_id": s.class_id,
+                "name": s.name,
+                "code": s.code,
+                "max_score": s.max_score,
+                "is_active": s.is_active,
+            }
+            for s in created
+        ],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Students, Lifecycle, Report Card Locks & PIN Management Endpoints
+# ---------------------------------------------------------------------------
+
 @app.get("/api/students")
 def list_students(
     class_id: Optional[int] = None,
-    lifecycle_status: Optional[str] = None,
-    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    session: dict = Depends(get_current_session),
 ):
-    sid = target_school_id(current_user, db)
-    q = db.query(Student).filter(Student.school_id == sid)
+    school_id = resolve_school_id(session)
+    q = db.query(Student).filter(Student.school_id == school_id)
     if class_id:
         q = q.filter(Student.class_id == class_id)
-    if lifecycle_status:
-        q = q.filter(Student.lifecycle_status == lifecycle_status.upper())
-
-    classes_map = {c.id: c.name for c in db.query(SchoolClass).filter(SchoolClass.school_id == sid).all()}
     students = q.order_by(Student.id.asc()).all()
-    return [
-        {
-            "id": st.id,
-            "admission_number": st.admission_number,
-            "full_name": st.full_name,
-            "class_id": st.class_id,
-            "class_name": classes_map.get(st.class_id, "Unassigned"),
-            "gender": st.gender,
-            "date_of_birth": st.date_of_birth,
-            "passport_data": st.passport_data,
-            "parent_name": st.parent_name,
-            "parent_phone": st.parent_phone,
-            "parent_whatsapp": st.parent_whatsapp,
-            "parent_email": st.parent_email,
-            "result_pin": st.result_pin,
-            "result_pin_active": st.result_pin_active,
-            "cbt_pin": st.cbt_pin,
-            "cbt_pin_active": st.cbt_pin_active,
-            "lifecycle_status": st.lifecycle_status,
-            "status_reason": st.status_reason,
-        }
-        for st in students
-    ]
+    class_map = {c.id: c.name for c in db.query(SchoolClass).filter(SchoolClass.school_id == school_id).all()}
+    return [serialize_student(s, class_map.get(s.class_id)) for s in students]
 
 
-@app.post("/api/students", status_code=status.HTTP_201_CREATED)
-def enroll_student(
+@app.post("/api/students", status_code=201)
+def create_student(
     payload: StudentCreateRequest,
-    current_user: User = Depends(require_roles(["admin", "vp", "bursar"])),
     db: Session = Depends(get_db),
+    session: dict = Depends(require_roles("admin", "vp", "teacher", "bursar", "super_admin")),
 ):
-    sid = target_school_id(current_user, db)
-    school = resolve_school_or_404(db, sid)
-    ensure_active_subscription(school, current_user)
+    school_id = resolve_school_id(session)
     adm = payload.admission_number.strip()
-
-    if db.query(Student).filter(Student.school_id == sid, Student.admission_number == adm).first():
+    existing = db.query(Student).filter(Student.school_id == school_id, Student.admission_number == adm).first()
+    if existing:
         raise HTTPException(status_code=400, detail="Admission number already exists in this school.")
 
     st = Student(
-        school_id=sid,
+        school_id=school_id,
         class_id=payload.class_id,
         admission_number=adm,
         full_name=payload.full_name.strip(),
@@ -1376,649 +1274,613 @@ def enroll_student(
         parent_phone=payload.parent_phone,
         parent_whatsapp=payload.parent_whatsapp or payload.parent_phone,
         parent_email=payload.parent_email,
-        result_pin=payload.result_pin or _make_pin(8),
-        result_pin_active=payload.result_pin_active if payload.result_pin_active is not None else False,
-        cbt_pin=payload.cbt_pin,
-        cbt_pin_active=payload.cbt_pin_active if payload.cbt_pin_active is not None else False,
-        lifecycle_status=payload.lifecycle_status.upper(),
+        result_pin=f"{secrets.randbelow(9000) + 1000}",
+        result_pin_active=False,
+        cbt_pin=f"{secrets.randbelow(9000) + 1000}",
+        cbt_pin_active=False,
+        report_card_locked=False,
+        lifecycle_status="ACTIVE",
     )
     db.add(st)
     db.flush()
-
-    db.add(
-        StudentLifecycleEvent(
-            school_id=sid,
-            student_id=st.id,
-            event_type="ENROLLED",
-            to_class_id=st.class_id,
-            session_label=school.current_session,
-            term_label=school.current_term,
-            remarks="Student enrolled",
-            actor_user_id=current_user.id,
-        )
-    )
-    log_audit(db, sid, current_user, "ENROLL_STUDENT", "Student", st.id, f"Enrolled {st.full_name} ({st.admission_number})")
+    record_audit(db, school_id, session, "ENROLL_STUDENT", "student", st.id, f"Enrolled {st.full_name} ({st.admission_number})")
     db.commit()
     db.refresh(st)
-    return {"id": st.id, "admission_number": st.admission_number, "full_name": st.full_name}
-
-
-@app.post("/api/students/{student_id}/pins/generate")
-def generate_student_pin(
-    student_id: int,
-    pin_type: str = "both",
-    activate: bool = True,
-    current_user: User = Depends(require_roles(["admin", "vp", "bursar"])),
-    db: Session = Depends(get_db),
-):
-    sid = target_school_id(current_user, db)
-    school = resolve_school_or_404(db, sid)
-    ensure_active_subscription(school, current_user)
-    st = db.query(Student).filter(Student.id == student_id, Student.school_id == sid).first()
-    if not st:
-        raise HTTPException(status_code=404, detail="Student not found.")
-
-    kind = pin_type.strip().lower()
-    if kind in ("result", "both"):
-        st.result_pin = _make_pin(8)
-        st.result_pin_active = activate
-    if kind in ("cbt", "both"):
-        st.cbt_pin = _make_pin(8)
-        st.cbt_pin_active = activate
-
-    log_audit(db, sid, current_user, "GENERATE_STUDENT_PIN", "Student", st.id, f"Generated {kind} PIN for {st.full_name}")
-    db.commit()
-    db.refresh(st)
-    return {
-        "id": st.id,
-        "result_pin": st.result_pin,
-        "result_pin_active": st.result_pin_active,
-        "cbt_pin": st.cbt_pin,
-        "cbt_pin_active": st.cbt_pin_active,
-    }
-
-
-@app.patch("/api/students/{student_id}/pins/status")
-def set_student_pin_status(
-    student_id: int,
-    result_pin_active: Optional[bool] = None,
-    cbt_pin_active: Optional[bool] = None,
-    current_user: User = Depends(require_roles(["admin", "vp", "bursar"])),
-    db: Session = Depends(get_db),
-):
-    sid = target_school_id(current_user, db)
-    school = resolve_school_or_404(db, sid)
-    ensure_active_subscription(school, current_user)
-    st = db.query(Student).filter(Student.id == student_id, Student.school_id == sid).first()
-    if not st:
-        raise HTTPException(status_code=404, detail="Student not found.")
-
-    if result_pin_active is not None:
-        if result_pin_active and not st.result_pin:
-            st.result_pin = _make_pin(8)
-        st.result_pin_active = result_pin_active
-    if cbt_pin_active is not None:
-        if cbt_pin_active and not st.cbt_pin:
-            st.cbt_pin = _make_pin(8)
-        st.cbt_pin_active = cbt_pin_active
-
-    log_audit(db, sid, current_user, "TOGGLE_STUDENT_PIN", "Student", st.id, f"Updated PIN status for {st.full_name}")
-    db.commit()
-    db.refresh(st)
-    return {
-        "id": st.id,
-        "result_pin": st.result_pin,
-        "result_pin_active": st.result_pin_active,
-        "cbt_pin": st.cbt_pin,
-        "cbt_pin_active": st.cbt_pin_active,
-    }
-
-
-@app.put("/api/students/{student_id}")
-def update_student(
-    student_id: int,
-    payload: StudentUpdateRequest,
-    current_user: User = Depends(require_roles(["admin", "vp", "bursar"])),
-    db: Session = Depends(get_db),
-):
-    sid = target_school_id(current_user, db)
-    school = resolve_school_or_404(db, sid)
-    ensure_active_subscription(school, current_user)
-    st = db.query(Student).filter(Student.id == student_id, Student.school_id == sid).first()
-    if not st:
-        raise HTTPException(status_code=404, detail="Student not found.")
-
-    updates = payload.model_dump(exclude_unset=True)
-    for k, v in updates.items():
-        setattr(st, k, v)
-
-    log_audit(db, sid, current_user, "UPDATE_STUDENT", "Student", st.id, f"Updated {st.full_name}")
-    db.commit()
-    return {"id": st.id, "full_name": st.full_name, "lifecycle_status": st.lifecycle_status}
+    return serialize_student(st)
 
 
 @app.post("/api/students/{student_id}/lifecycle")
 def update_student_lifecycle(
     student_id: int,
     payload: StudentLifecycleRequest,
-    current_user: User = Depends(require_roles(["admin", "vp"])),
     db: Session = Depends(get_db),
+    session: dict = Depends(require_roles("admin", "vp", "teacher", "bursar", "super_admin")),
 ):
-    sid = target_school_id(current_user, db)
-    school = resolve_school_or_404(db, sid)
-    ensure_active_subscription(school, current_user)
-    st = db.query(Student).filter(Student.id == student_id, Student.school_id == sid).first()
+    school_id = resolve_school_id(session)
+    st = db.query(Student).filter(Student.id == student_id, Student.school_id == school_id).first()
     if not st:
         raise HTTPException(status_code=404, detail="Student not found.")
 
-    prev_class = st.class_id
-    new_status = payload.lifecycle_status.upper()
-    st.lifecycle_status = new_status
+    from_class = st.class_id
+    next_status = payload.lifecycle_status.strip().upper()
+    st.lifecycle_status = next_status
     st.status_reason = payload.remarks
     st.status_changed_at = datetime.utcnow()
-    if payload.to_class_id:
+    if payload.to_class_id is not None:
         st.class_id = payload.to_class_id
 
-    event_map = {
-        "ACTIVE": "ACTIVATED",
-        "INACTIVE": "DEACTIVATED",
-        "GRADUATED": "GRADUATED",
-        "TRANSFERRED": "TRANSFERRED",
-    }
+    school = db.query(School).filter(School.id == school_id).first()
     db.add(
         StudentLifecycleEvent(
-            school_id=sid,
+            school_id=school_id,
             student_id=st.id,
-            event_type=event_map.get(new_status, new_status),
-            from_class_id=prev_class,
+            event_type=next_status,
+            from_class_id=from_class,
             to_class_id=st.class_id,
-            session_label=school.current_session,
-            term_label=school.current_term,
+            session_label=school.current_session if school else "2026/2027",
+            term_label=school.current_term if school else "First Term",
             remarks=payload.remarks,
-            actor_user_id=current_user.id,
+            actor_user_id=session.get("user_id"),
         )
     )
-    log_audit(db, sid, current_user, "STUDENT_LIFECYCLE", "Student", st.id, f"Status -> {new_status}")
     db.commit()
-    return {"id": st.id, "full_name": st.full_name, "lifecycle_status": st.lifecycle_status, "class_id": st.class_id}
+    return serialize_student(st)
 
 
-# --- Admin Gate Sign-In / Sign-Out ---
-@app.get("/api/gate-logs")
-def list_gate_logs(
-    log_date: Optional[str] = None,
-    current_user: User = Depends(require_roles(["admin", "vp", "bursar", "teacher"])),
+@app.get("/api/report-cards/locks")
+def get_report_card_locks(
+    class_id: Optional[int] = None,
+    school_id: Optional[int] = None,
     db: Session = Depends(get_db),
+    session: dict = Depends(require_roles("admin", "vp", "teacher", "super_admin")),
 ):
-    sid = target_school_id(current_user, db)
-    target_date = log_date or now_wat_date()
-    logs = (
-        db.query(StaffGateLog)
-        .filter(StaffGateLog.school_id == sid, StaffGateLog.log_date == target_date)
-        .order_by(StaffGateLog.id.desc())
+    target_school_id = resolve_school_id(session, school_id)
+    school = db.query(School).filter(School.id == target_school_id).first()
+    sess_label = school.current_session if school else "2026/2027"
+    term_label = school.current_term if school else "First Term"
+
+    q = db.query(Student).filter(Student.school_id == target_school_id)
+    if class_id:
+        q = q.filter(Student.class_id == class_id)
+    students = q.order_by(Student.full_name.asc()).all()
+
+    locks = (
+        db.query(ReportCardLock)
+        .filter(
+            ReportCardLock.school_id == target_school_id,
+            ReportCardLock.session_label == sess_label,
+            ReportCardLock.term_label == term_label,
+        )
         .all()
     )
-    users_map = {u.id: u for u in db.query(User).filter(User.school_id == sid).all()}
+    lock_map = {lk.student_id: lk for lk in locks}
+
+    items = []
+    for st in students:
+        lk = lock_map.get(st.id)
+        is_locked = lk.is_locked if lk is not None else bool(st.report_card_locked)
+        items.append(
+            {
+                "student_id": st.id,
+                "admission_number": st.admission_number,
+                "full_name": st.full_name,
+                "class_id": st.class_id,
+                "is_locked": is_locked,
+                "reason": lk.reason if lk else None,
+                "session_label": sess_label,
+                "term_label": term_label,
+            }
+        )
+
+    return {"session_label": sess_label, "term_label": term_label, "locks": items}
+
+
+@app.post("/api/report-cards/lock")
+def set_report_card_lock(
+    payload: ReportCardLockRequest,
+    db: Session = Depends(get_db),
+    session: dict = Depends(require_roles("admin", "super_admin")),
+):
+    target_school_id = resolve_school_id(session, payload.school_id)
+    school = db.query(School).filter(School.id == target_school_id).first()
+    sess_label = payload.session_label or (school.current_session if school else "2026/2027")
+    term_label = payload.term_label or (school.current_term if school else "First Term")
+
+    q = db.query(Student).filter(Student.school_id == target_school_id)
+    if payload.student_id is not None:
+        q = q.filter(Student.id == payload.student_id)
+    elif payload.class_id is not None:
+        q = q.filter(Student.class_id == payload.class_id)
+
+    students = q.all()
+    if not students:
+        raise HTTPException(status_code=404, detail="No matching students found for lock operation.")
+
+    actor_id = session.get("user_id")
+    for st in students:
+        st.report_card_locked = payload.is_locked
+        existing = (
+            db.query(ReportCardLock)
+            .filter(
+                ReportCardLock.school_id == target_school_id,
+                ReportCardLock.student_id == st.id,
+                ReportCardLock.session_label == sess_label,
+                ReportCardLock.term_label == term_label,
+            )
+            .first()
+        )
+        if existing:
+            existing.is_locked = payload.is_locked
+            existing.reason = payload.reason
+            existing.updated_by_user_id = actor_id
+            existing.updated_at = datetime.utcnow()
+        else:
+            db.add(
+                ReportCardLock(
+                    school_id=target_school_id,
+                    student_id=st.id,
+                    class_id=st.class_id,
+                    session_label=sess_label,
+                    term_label=term_label,
+                    is_locked=payload.is_locked,
+                    reason=payload.reason,
+                    updated_by_user_id=actor_id,
+                )
+            )
+
+    scope_desc = (
+        f"student_id={payload.student_id}"
+        if payload.student_id is not None
+        else f"class_id={payload.class_id}"
+        if payload.class_id is not None
+        else "whole_school"
+    )
+    record_audit(
+        db,
+        school_id=target_school_id,
+        session=session,
+        action="REPORT_CARD_LOCK_UPDATE",
+        entity_type="report_card",
+        entity_id=scope_desc,
+        details=f"is_locked={payload.is_locked} ({scope_desc}, {sess_label} {term_label})",
+    )
+    db.commit()
+    return {
+        "updated_count": len(students),
+        "is_locked": payload.is_locked,
+        "scope": scope_desc,
+    }
+
+
+@app.post("/api/pins/generate")
+def generate_pins(
+    payload: PinGenerateRequest,
+    db: Session = Depends(get_db),
+    session: dict = Depends(require_roles("admin", "super_admin")),
+):
+    target_school_id = resolve_school_id(session, payload.school_id)
+    q = db.query(Student).filter(Student.school_id == target_school_id)
+    if payload.class_id:
+        q = q.filter(Student.class_id == payload.class_id)
+    students = q.all()
+
+    pin_type = (payload.pin_type or "both").lower()
+    count = 0
+    for st in students:
+        if pin_type in ("result", "both") and not st.result_pin:
+            st.result_pin = f"{secrets.randbelow(9000) + 1000}"
+        if pin_type in ("cbt", "both") and not st.cbt_pin:
+            st.cbt_pin = f"{secrets.randbelow(9000) + 1000}"
+        count += 1
+
+    db.commit()
+    return {"updated": count, "message": f"Generated PINs for {count} student(s)."}
+
+
+@app.post("/api/pins/toggle")
+def toggle_pins(
+    payload: PinToggleRequest,
+    db: Session = Depends(get_db),
+    session: dict = Depends(require_roles("admin", "super_admin")),
+):
+    target_school_id = resolve_school_id(session, payload.school_id)
+    q = db.query(Student).filter(Student.school_id == target_school_id)
+    if payload.student_ids:
+        q = q.filter(Student.id.in_(payload.student_ids))
+    elif payload.class_id:
+        q = q.filter(Student.class_id == payload.class_id)
+
+    students = q.all()
+    for st in students:
+        if isinstance(payload.result_pin_active, bool):
+            st.result_pin_active = payload.result_pin_active
+        if isinstance(payload.cbt_pin_active, bool):
+            st.cbt_pin_active = payload.cbt_pin_active
+
+    db.commit()
+    return {"updated": len(students)}
+
+
+@app.get("/api/pins/slips")
+def get_pin_slips(
+    school_id: Optional[int] = None,
+    class_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+    session: dict = Depends(require_roles("admin", "super_admin")),
+):
+    target_school_id = resolve_school_id(session, school_id)
+    q = db.query(Student).filter(Student.school_id == target_school_id)
+    if class_id:
+        q = q.filter(Student.class_id == class_id)
+    students = q.order_by(Student.full_name.asc()).all()
+    class_map = {c.id: c.name for c in db.query(SchoolClass).filter(SchoolClass.school_id == target_school_id).all()}
+    return {
+        "slips": [
+            {
+                "id": s.id,
+                "full_name": s.full_name,
+                "admission_number": s.admission_number,
+                "class_id": s.class_id,
+                "class_name": class_map.get(s.class_id, ""),
+                "result_pin": s.result_pin,
+                "result_pin_active": bool(s.result_pin_active),
+                "cbt_pin": s.cbt_pin,
+                "cbt_pin_active": bool(s.cbt_pin_active),
+            }
+            for s in students
+        ]
+    }
+
+
+# ---------------------------------------------------------------------------
+# Gate & Classroom Tracking Endpoints
+# ---------------------------------------------------------------------------
+
+@app.get("/api/gate-logs")
+def list_gate_logs(
+    db: Session = Depends(get_db),
+    session: dict = Depends(require_roles("admin", "vp", "teacher", "bursar", "super_admin")),
+):
+    school_id = resolve_school_id(session)
+    logs = db.query(StaffGateLog).filter(StaffGateLog.school_id == school_id).order_by(StaffGateLog.id.desc()).limit(100).all()
+    user_map = {u.id: u.full_name for u in db.query(User).filter(User.school_id == school_id).all()}
     return [
         {
-            "id": l.id,
-            "staff_user_id": l.staff_user_id,
-            "staff_name": users_map[l.staff_user_id].full_name if l.staff_user_id in users_map else "Staff",
-            "staff_role": users_map[l.staff_user_id].role if l.staff_user_id in users_map else "",
-            "log_date": l.log_date,
-            "session_label": l.session_label,
-            "term_label": l.term_label,
-            "sign_in_time": l.sign_in_time,
-            "sign_out_time": l.sign_out_time,
-            "status": l.status,
-            "notes": l.notes,
+            "id": g.id,
+            "staff_user_id": g.staff_user_id,
+            "staff_name": user_map.get(g.staff_user_id, f"Staff #{g.staff_user_id}"),
+            "log_date": g.log_date,
+            "session_label": g.session_label,
+            "term_label": g.term_label,
+            "sign_in_time": g.sign_in_time,
+            "sign_out_time": g.sign_out_time,
+            "status": g.status,
         }
-        for l in logs
+        for g in logs
     ]
 
 
-@app.post("/api/gate-logs/action")
-def admin_gate_sign_in_or_out(
+@app.post("/api/gate-logs/action", status_code=201)
+def record_gate_action(
     payload: GateActionRequest,
-    current_user: User = Depends(require_roles(["admin"])),
     db: Session = Depends(get_db),
+    session: dict = Depends(require_roles("admin", "super_admin")),
 ):
-    sid = target_school_id(current_user, db)
-    school = resolve_school_or_404(db, sid)
-    ensure_active_subscription(school, current_user)
-    staff = db.query(User).filter(User.id == payload.staff_user_id, User.school_id == sid, User.is_deleted.is_(False)).first()
-    if not staff or not staff.is_active:
-        raise HTTPException(status_code=404, detail="Active staff account not found.")
-
-    date_str = payload.log_date or now_wat_date()
-    time_str = now_wat_time()
-    sess = payload.session_label or school.current_session
-    term = payload.term_label or school.current_term
+    school_id = resolve_school_id(session)
+    school = db.query(School).filter(School.id == school_id).first()
+    now = datetime.utcnow()
+    today_str = now.strftime("%Y-%m-%d")
+    time_str = now.strftime("%H:%M:%S")
+    action = payload.action.strip().upper()
 
     existing = (
         db.query(StaffGateLog)
         .filter(
-            StaffGateLog.school_id == sid,
-            StaffGateLog.staff_user_id == staff.id,
-            StaffGateLog.log_date == date_str,
+            StaffGateLog.school_id == school_id,
+            StaffGateLog.staff_user_id == payload.staff_user_id,
+            StaffGateLog.log_date == today_str,
+            StaffGateLog.sign_out_time.is_(None),
         )
         .order_by(StaffGateLog.id.desc())
         .first()
     )
 
-    if payload.action == "SIGN_IN":
-        if existing and not existing.sign_out_time:
-            raise HTTPException(status_code=400, detail="Staff member is already signed in for today.")
-        log = StaffGateLog(
-            school_id=sid,
-            staff_user_id=staff.id,
-            recorded_by_admin_id=current_user.id,
-            log_date=date_str,
-            session_label=sess,
-            term_label=term,
-            sign_in_time=time_str,
-            status="SIGNED_IN",
-            notes=payload.notes,
-        )
-        db.add(log)
-        db.flush()
-        log_audit(db, sid, current_user, "GATE_SIGN_IN", "StaffGateLog", log.id, f"{staff.full_name} signed in at {time_str}")
+    if action == "SIGN_OUT":
+        if not existing:
+            raise HTTPException(status_code=400, detail="No active sign-in record found for today.")
+        existing.sign_out_time = time_str
+        existing.status = "SIGNED_OUT"
         db.commit()
-        return {"id": log.id, "status": log.status, "sign_in_time": log.sign_in_time, "log_date": log.log_date}
+        return {"id": existing.id, "status": existing.status}
 
-    if not existing:
-        raise HTTPException(status_code=400, detail="No active sign-in found for this staff member today.")
-    existing.sign_out_time = time_str
-    existing.status = "SIGNED_OUT"
-    if payload.notes:
-        existing.notes = payload.notes
-    log_audit(db, sid, current_user, "GATE_SIGN_OUT", "StaffGateLog", existing.id, f"{staff.full_name} signed out at {time_str}")
+    log = StaffGateLog(
+        school_id=school_id,
+        staff_user_id=payload.staff_user_id,
+        recorded_by_admin_id=session.get("user_id"),
+        log_date=today_str,
+        session_label=school.current_session if school else "2026/2027",
+        term_label=school.current_term if school else "First Term",
+        sign_in_time=time_str,
+        status="SIGNED_IN",
+        notes=payload.notes,
+    )
+    db.add(log)
     db.commit()
-    return {"id": existing.id, "status": existing.status, "sign_out_time": existing.sign_out_time, "log_date": existing.log_date}
+    db.refresh(log)
+    return {"id": log.id, "status": log.status}
 
 
-# --- Classroom Entry / Exit Tracking ---
 @app.get("/api/classroom-logs")
 def list_classroom_logs(
-    teacher_id: Optional[int] = None,
-    log_date: Optional[str] = None,
-    time_from: Optional[str] = None,
-    time_to: Optional[str] = None,
-    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    session: dict = Depends(require_roles("admin", "vp", "teacher", "bursar", "super_admin")),
 ):
-    sid = target_school_id(current_user, db)
-    q = db.query(ClassSessionLog).filter(ClassSessionLog.school_id == sid)
-    if current_user.role == "teacher":
-        q = q.filter(ClassSessionLog.teacher_id == current_user.id)
-    elif teacher_id:
-        q = q.filter(ClassSessionLog.teacher_id == teacher_id)
-    if log_date:
-        q = q.filter(ClassSessionLog.log_date == log_date)
-    if time_from:
-        q = q.filter(ClassSessionLog.entered_at_time >= time_from)
-    if time_to:
-        q = q.filter(ClassSessionLog.entered_at_time <= time_to)
-
-    users_map = {u.id: u.full_name for u in db.query(User).filter(User.school_id == sid).all()}
-    classes_map = {c.id: c.name for c in db.query(SchoolClass).filter(SchoolClass.school_id == sid).all()}
-    subjects_map = {s.id: s.name for s in db.query(Subject).filter(Subject.school_id == sid).all()}
-
-    rows = q.order_by(ClassSessionLog.log_date.desc(), ClassSessionLog.id.desc()).all()
+    school_id = resolve_school_id(session)
+    logs = db.query(ClassSessionLog).filter(ClassSessionLog.school_id == school_id).order_by(ClassSessionLog.id.desc()).limit(100).all()
+    user_map = {u.id: u.full_name for u in db.query(User).filter(User.school_id == school_id).all()}
+    class_map = {c.id: c.name for c in db.query(SchoolClass).filter(SchoolClass.school_id == school_id).all()}
+    subj_map = {s.id: s.name for s in db.query(Subject).filter(Subject.school_id == school_id).all()}
     return [
         {
             "id": r.id,
-            "teacher_id": r.teacher_id,
-            "teacher_name": users_map.get(r.teacher_id, "Teacher"),
-            "class_id": r.class_id,
-            "class_name": classes_map.get(r.class_id, "Class"),
-            "subject_id": r.subject_id,
-            "subject_name": subjects_map.get(r.subject_id, "General"),
+            "teacher_name": user_map.get(r.teacher_id, f"Teacher #{r.teacher_id}"),
+            "class_name": class_map.get(r.class_id, f"Class #{r.class_id}"),
+            "subject_name": subj_map.get(r.subject_id, "General"),
             "log_date": r.log_date,
-            "session_label": r.session_label,
-            "term_label": r.term_label,
             "entered_at_time": r.entered_at_time,
             "exited_at_time": r.exited_at_time,
+            "session_label": r.session_label,
+            "term_label": r.term_label,
             "topic_taught": r.topic_taught,
-            "punctuality_status": r.punctuality_status,
-            "is_open": r.is_open,
+            "is_open": bool(r.is_open),
         }
-        for r in rows
+        for r in logs
     ]
 
 
-@app.post("/api/classroom-logs/enter", status_code=status.HTTP_201_CREATED)
+@app.post("/api/classroom-logs/enter", status_code=201)
 def enter_classroom(
-    payload: ClassEntryRequest,
-    current_user: User = Depends(require_roles(["teacher", "admin", "vp"])),
+    payload: ClassroomEnterRequest,
     db: Session = Depends(get_db),
+    session: dict = Depends(require_roles("admin", "vp", "teacher", "super_admin")),
 ):
-    sid = target_school_id(current_user, db)
-    school = resolve_school_or_404(db, sid)
-    ensure_active_subscription(school, current_user)
-    date_str = payload.log_date or now_wat_date()
-    time_str = now_wat_time()
-
-    effective_teacher_id = payload.teacher_id if (current_user.role in ("admin", "vp") and payload.teacher_id) else current_user.id
-
-    if current_user.role == "teacher":
-        gate = (
-            db.query(StaffGateLog)
-            .filter(
-                StaffGateLog.school_id == sid,
-                StaffGateLog.staff_user_id == effective_teacher_id,
-                StaffGateLog.log_date == date_str,
-            )
-            .first()
-        )
-        if not gate or not gate.sign_in_time:
-            raise HTTPException(
-                status_code=403,
-                detail="Admin gate sign-in required for today before entering a classroom.",
-            )
-
-    log = ClassSessionLog(
-        school_id=sid,
-        teacher_id=effective_teacher_id,
+    school_id = resolve_school_id(session)
+    school = db.query(School).filter(School.id == school_id).first()
+    now = datetime.utcnow()
+    entry = ClassSessionLog(
+        school_id=school_id,
+        teacher_id=session.get("user_id") or 1,
         class_id=payload.class_id,
         subject_id=payload.subject_id,
-        timetable_slot_id=payload.timetable_slot_id,
-        logged_by_user_id=current_user.id,
-        log_date=date_str,
-        session_label=payload.session_label or school.current_session,
-        term_label=payload.term_label or school.current_term,
-        entered_at_time=time_str,
+        logged_by_user_id=session.get("user_id"),
+        log_date=now.strftime("%Y-%m-%d"),
+        session_label=school.current_session if school else "2026/2027",
+        term_label=school.current_term if school else "First Term",
+        entered_at_time=now.strftime("%H:%M:%S"),
         topic_taught=payload.topic_taught,
-        punctuality_status="ADMIN_LOGGED" if current_user.role != "teacher" else "ON_TIME",
         is_open=True,
     )
-    db.add(log)
-    db.flush()
-    log_audit(db, sid, current_user, "CLASS_ENTER", "ClassSessionLog", log.id, f"Entered class {payload.class_id} at {time_str}")
+    db.add(entry)
     db.commit()
-    return {"id": log.id, "log_date": log.log_date, "entered_at_time": log.entered_at_time, "is_open": log.is_open}
+    db.refresh(entry)
+    return {"id": entry.id, "is_open": entry.is_open}
 
 
 @app.post("/api/classroom-logs/exit")
 def exit_classroom(
-    payload: ClassExitRequest,
-    current_user: User = Depends(require_roles(["teacher", "admin", "vp"])),
+    payload: ClassroomExitRequest,
     db: Session = Depends(get_db),
+    session: dict = Depends(require_roles("admin", "vp", "teacher", "super_admin")),
 ):
-    sid = target_school_id(current_user, db)
-    school = resolve_school_or_404(db, sid)
-    ensure_active_subscription(school, current_user)
-    log = db.query(ClassSessionLog).filter(ClassSessionLog.id == payload.session_log_id, ClassSessionLog.school_id == sid).first()
-    if not log:
+    school_id = resolve_school_id(session)
+    entry = db.query(ClassSessionLog).filter(ClassSessionLog.id == payload.session_log_id, ClassSessionLog.school_id == school_id).first()
+    if not entry:
         raise HTTPException(status_code=404, detail="Classroom session log not found.")
-    if current_user.role == "teacher" and log.teacher_id != current_user.id:
-        raise HTTPException(status_code=403, detail="You can only sign out of your own classroom session.")
-
-    exit_time = now_wat_time()
-    log.exited_at_time = exit_time
-    log.is_open = False
-    if payload.topic_taught:
-        log.topic_taught = payload.topic_taught
-
-    log_audit(db, sid, current_user, "CLASS_EXIT", "ClassSessionLog", log.id, f"Exited class at {exit_time}")
+    entry.exited_at_time = datetime.utcnow().strftime("%H:%M:%S")
+    entry.is_open = False
     db.commit()
-    return {"id": log.id, "exited_at_time": log.exited_at_time, "is_open": log.is_open}
+    return {"id": entry.id, "is_open": entry.is_open}
 
 
-# --- Timetable, Scheme of Work & Lesson Notes ---
+# ---------------------------------------------------------------------------
+# Timetable, Scheme of Work & Lesson Notes Endpoints
+# ---------------------------------------------------------------------------
+
 @app.get("/api/timetable")
 def list_timetable(
-    class_id: Optional[int] = None,
-    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    session: dict = Depends(get_current_session),
 ):
-    sid = target_school_id(current_user, db)
-    q = db.query(TimetableSlot).filter(TimetableSlot.school_id == sid)
-    if class_id:
-        q = q.filter(TimetableSlot.class_id == class_id)
-    rows = q.order_by(TimetableSlot.id.asc()).all()
+    school_id = resolve_school_id(session)
+    slots = db.query(TimetableSlot).filter(TimetableSlot.school_id == school_id).order_by(TimetableSlot.id.asc()).all()
     return [
         {
-            "id": r.id,
-            "class_id": r.class_id,
-            "subject_id": r.subject_id,
-            "teacher_id": r.teacher_id,
-            "day_of_week": r.day_of_week,
-            "period_number": r.period_number,
-            "period_label": r.period_label,
-            "start_time": r.start_time,
-            "end_time": r.end_time,
-            "session_label": r.session_label,
-            "term_label": r.term_label,
+            "id": t.id,
+            "day_of_week": t.day_of_week,
+            "period_number": t.period_number,
+            "class_id": t.class_id,
+            "subject_id": t.subject_id,
+            "start_time": t.start_time,
+            "end_time": t.end_time,
         }
-        for r in rows
+        for t in slots
     ]
 
 
-@app.post("/api/timetable", status_code=status.HTTP_201_CREATED)
+@app.post("/api/timetable", status_code=201)
 def create_timetable_slot(
-    payload: TimetableSlotCreateRequest,
-    current_user: User = Depends(require_roles(["admin", "vp"])),
+    payload: TimetableCreateRequest,
     db: Session = Depends(get_db),
+    session: dict = Depends(require_roles("admin", "vp", "teacher", "super_admin")),
 ):
-    sid = target_school_id(current_user, db)
-    school = resolve_school_or_404(db, sid)
-    ensure_active_subscription(school, current_user)
+    school_id = resolve_school_id(session)
+    school = db.query(School).filter(School.id == school_id).first()
     slot = TimetableSlot(
-        school_id=sid,
+        school_id=school_id,
         class_id=payload.class_id,
         subject_id=payload.subject_id,
-        teacher_id=payload.teacher_id,
+        teacher_id=payload.teacher_id or session.get("user_id"),
         day_of_week=payload.day_of_week,
         period_number=payload.period_number,
-        period_label=payload.period_label or f"Period {payload.period_number}",
+        period_label=payload.period_label,
         start_time=payload.start_time,
         end_time=payload.end_time,
-        session_label=payload.session_label or school.current_session,
-        term_label=payload.term_label or school.current_term,
+        session_label=school.current_session if school else "2026/2027",
+        term_label=school.current_term if school else "First Term",
     )
     db.add(slot)
     db.commit()
     db.refresh(slot)
-    return {"id": slot.id, "day_of_week": slot.day_of_week, "period_number": slot.period_number}
+    return {"id": slot.id}
 
 
 @app.get("/api/scheme-of-work")
 def list_scheme(
-    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    session: dict = Depends(get_current_session),
 ):
-    sid = target_school_id(current_user, db)
-    rows = db.query(SchemeOfWorkItem).filter(SchemeOfWorkItem.school_id == sid).order_by(SchemeOfWorkItem.week_number.asc()).all()
-    return [
-        {
-            "id": r.id,
-            "class_id": r.class_id,
-            "subject_id": r.subject_id,
-            "teacher_id": r.teacher_id,
-            "week_number": r.week_number,
-            "topic": r.topic,
-            "subtopics": r.subtopics,
-            "status": r.status,
-            "session_label": r.session_label,
-            "term_label": r.term_label,
-        }
-        for r in rows
-    ]
-
-
-@app.post("/api/scheme-of-work", status_code=status.HTTP_201_CREATED)
-def create_scheme_item(
-    payload: SchemeItemCreateRequest,
-    current_user: User = Depends(require_roles(["teacher", "vp", "admin"])),
-    db: Session = Depends(get_db),
-):
-    sid = target_school_id(current_user, db)
-    school = resolve_school_or_404(db, sid)
-    ensure_active_subscription(school, current_user)
-    item = SchemeOfWorkItem(
-        school_id=sid,
-        class_id=payload.class_id,
-        subject_id=payload.subject_id,
-        teacher_id=payload.teacher_id or current_user.id,
-        session_label=payload.session_label or school.current_session,
-        term_label=payload.term_label or school.current_term,
-        week_number=payload.week_number,
-        topic=payload.topic,
-        subtopics=payload.subtopics,
-        status=payload.status,
-    )
-    db.add(item)
-    db.commit()
-    db.refresh(item)
-    return {"id": item.id, "topic": item.topic, "status": item.status}
+    school_id = resolve_school_id(session)
+    items = db.query(SchemeOfWorkItem).filter(SchemeOfWorkItem.school_id == school_id).order_by(SchemeOfWorkItem.week_number.asc()).all()
+    return [{"id": i.id, "week_number": i.week_number, "topic": i.topic, "status": i.status} for i in items]
 
 
 @app.get("/api/lesson-notes")
 def list_lesson_notes(
-    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    session: dict = Depends(get_current_session),
 ):
-    sid = target_school_id(current_user, db)
-    rows = db.query(LessonNote).filter(LessonNote.school_id == sid).order_by(LessonNote.id.desc()).all()
+    school_id = resolve_school_id(session)
+    notes = db.query(LessonNote).filter(LessonNote.school_id == school_id).order_by(LessonNote.id.desc()).all()
     return [
         {
-            "id": r.id,
-            "class_id": r.class_id,
-            "subject_id": r.subject_id,
-            "teacher_id": r.teacher_id,
-            "week_number": r.week_number,
-            "title": r.title,
-            "content": r.content,
-            "vp_status": r.vp_status,
-            "vp_remark": r.vp_remark,
+            "id": n.id,
+            "week_number": n.week_number,
+            "title": n.title,
+            "content": n.content,
+            "vp_status": n.vp_status,
+            "vp_remark": n.vp_remark,
         }
-        for r in rows
+        for n in notes
     ]
 
 
-@app.post("/api/lesson-notes", status_code=status.HTTP_201_CREATED)
-def submit_lesson_note(
+@app.post("/api/lesson-notes", status_code=201)
+def create_lesson_note(
     payload: LessonNoteCreateRequest,
-    current_user: User = Depends(require_roles(["teacher", "vp", "admin"])),
     db: Session = Depends(get_db),
+    session: dict = Depends(require_roles("admin", "vp", "teacher", "super_admin")),
 ):
-    sid = target_school_id(current_user, db)
-    school = resolve_school_or_404(db, sid)
-    ensure_active_subscription(school, current_user)
+    school_id = resolve_school_id(session)
+    school = db.query(School).filter(School.id == school_id).first()
     note = LessonNote(
-        school_id=sid,
+        school_id=school_id,
         scheme_item_id=payload.scheme_item_id,
         class_id=payload.class_id,
         subject_id=payload.subject_id,
-        teacher_id=current_user.id,
-        session_label=payload.session_label or school.current_session,
-        term_label=payload.term_label or school.current_term,
+        teacher_id=session.get("user_id") or 1,
+        session_label=school.current_session if school else "2026/2027",
+        term_label=school.current_term if school else "First Term",
         week_number=payload.week_number,
-        title=payload.title,
-        content=payload.content,
+        title=payload.title.strip(),
+        content=payload.content.strip(),
         vp_status="SUBMITTED",
     )
     db.add(note)
     db.commit()
     db.refresh(note)
-    return {"id": note.id, "title": note.title, "vp_status": note.vp_status}
+    return {"id": note.id, "vp_status": note.vp_status}
 
 
 @app.post("/api/lesson-notes/{note_id}/review")
-def vp_review_lesson_note(
+def review_lesson_note(
     note_id: int,
     payload: LessonNoteReviewRequest,
-    current_user: User = Depends(require_roles(["vp", "admin"])),
     db: Session = Depends(get_db),
+    session: dict = Depends(require_roles("vp", "admin", "super_admin")),
 ):
-    sid = target_school_id(current_user, db)
-    school = resolve_school_or_404(db, sid)
-    ensure_active_subscription(school, current_user)
-    note = db.query(LessonNote).filter(LessonNote.id == note_id, LessonNote.school_id == sid).first()
+    school_id = resolve_school_id(session)
+    note = db.query(LessonNote).filter(LessonNote.id == note_id, LessonNote.school_id == school_id).first()
     if not note:
         raise HTTPException(status_code=404, detail="Lesson note not found.")
-    note.vp_status = payload.vp_status
+    note.vp_status = payload.vp_status.upper()
     note.vp_remark = payload.vp_remark
-    note.reviewed_by_vp_id = current_user.id
+    note.reviewed_by_vp_id = session.get("user_id")
     note.reviewed_at = datetime.utcnow()
     db.commit()
-    return {"id": note.id, "vp_status": note.vp_status, "vp_remark": note.vp_remark}
+    return {"id": note.id, "vp_status": note.vp_status}
 
 
-# --- CBT ---
+# ---------------------------------------------------------------------------
+# CBT Exams, Questions, PIN Verification, Submission & Results Endpoints
+# ---------------------------------------------------------------------------
+
 @app.get("/api/cbt/tests")
 def list_cbt_tests(
     class_id: Optional[int] = None,
     student_view: bool = False,
-    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    session: dict = Depends(get_current_session),
 ):
-    sid = target_school_id(current_user, db)
-    q = db.query(CbtTest).filter(CbtTest.school_id == sid)
+    school_id = resolve_school_id(session)
+    q = db.query(CbtTest).filter(CbtTest.school_id == school_id)
     if class_id:
         q = q.filter(CbtTest.class_id == class_id)
     if student_view:
-        q = q.filter(CbtTest.is_active.is_(True), CbtTest.is_locked.is_(False))
+        q = q.filter(CbtTest.is_active == True, CbtTest.is_locked == False)  # noqa: E712
 
     tests = q.order_by(CbtTest.id.desc()).all()
-    result = []
+    out = []
     for t in tests:
-        q_items = db.query(CbtQuestion).filter(CbtQuestion.cbt_test_id == t.id).order_by(CbtQuestion.question_order.asc()).all()
-        result.append(
+        qs = db.query(CbtQuestion).filter(CbtQuestion.cbt_test_id == t.id).order_by(CbtQuestion.question_order.asc(), CbtQuestion.id.asc()).all()
+        out.append(
             {
                 "id": t.id,
+                "school_id": t.school_id,
                 "class_id": t.class_id,
                 "subject_id": t.subject_id,
-                "created_by_teacher_id": t.created_by_teacher_id,
                 "title": t.title,
                 "exam_type": t.exam_type,
-                "session_label": t.session_label,
-                "term_label": t.term_label,
                 "duration_minutes": t.duration_minutes,
-                "total_marks": float(t.total_marks),
+                "total_marks": float(t.total_marks or 0),
                 "sync_target": t.sync_target,
-                "is_active": t.is_active,
-                "is_locked": t.is_locked,
-                "show_result_immediately": t.show_result_immediately,
-                "question_count": len(q_items),
+                "is_active": bool(t.is_active),
+                "is_locked": bool(t.is_locked),
+                "question_count": len(qs),
                 "questions": [
                     {
-                        "id": q.id,
-                        "question_order": q.question_order,
-                        "question_text": q.question_text,
-                        "option_a": q.option_a,
-                        "option_b": q.option_b,
-                        "option_c": q.option_c,
-                        "option_d": q.option_d,
-                        "correct_option": None if student_view else q.correct_option,
-                        "marks": float(q.marks),
+                        "id": item.id,
+                        "question_order": item.question_order,
+                        "question_text": item.question_text,
+                        "option_a": item.option_a,
+                        "option_b": item.option_b,
+                        "option_c": item.option_c,
+                        "option_d": item.option_d,
+                        "marks": float(item.marks or 1),
                     }
-                    for q in q_items
+                    for item in qs
                 ],
             }
         )
-    return result
+    return out
 
 
-@app.post("/api/cbt/tests", status_code=status.HTTP_201_CREATED)
+@app.post("/api/cbt/tests", status_code=201)
 def create_cbt_test(
     payload: CbtTestCreateRequest,
-    current_user: User = Depends(require_roles(["teacher", "vp", "admin"])),
     db: Session = Depends(get_db),
+    session: dict = Depends(require_roles("teacher", "vp", "admin", "super_admin")),
 ):
-    sid = target_school_id(current_user, db)
-    school = resolve_school_or_404(db, sid)
-    ensure_active_subscription(school, current_user)
+    school_id = resolve_school_id(session)
+    school = db.query(School).filter(School.id == school_id).first()
     test = CbtTest(
-        school_id=sid,
+        school_id=school_id,
         class_id=payload.class_id,
         subject_id=payload.subject_id,
-        created_by_teacher_id=current_user.id,
+        created_by_teacher_id=session.get("user_id") or 1,
         title=payload.title.strip(),
         exam_type=payload.exam_type,
-        session_label=payload.session_label or school.current_session,
-        term_label=payload.term_label or school.current_term,
+        session_label=school.current_session if school else "2026/2027",
+        term_label=school.current_term if school else "First Term",
         duration_minutes=payload.duration_minutes,
         sync_target=payload.sync_target,
         show_result_immediately=payload.show_result_immediately,
@@ -2026,27 +1888,24 @@ def create_cbt_test(
         is_locked=True,
     )
     db.add(test)
-    db.flush()
-    log_audit(db, sid, current_user, "CREATE_CBT_TEST", "CbtTest", test.id, f"Created CBT '{test.title}'")
     db.commit()
     db.refresh(test)
-    return {"id": test.id, "title": test.title, "is_active": test.is_active, "is_locked": test.is_locked}
+    return {"id": test.id, "title": test.title}
 
 
-@app.post("/api/cbt/tests/{test_id}/questions", status_code=status.HTTP_201_CREATED)
+@app.post("/api/cbt/tests/{test_id}/questions", status_code=201)
 def add_cbt_question(
     test_id: int,
     payload: CbtQuestionCreateRequest,
-    current_user: User = Depends(require_roles(["teacher", "vp", "admin"])),
     db: Session = Depends(get_db),
+    session: dict = Depends(require_roles("teacher", "vp", "admin", "super_admin")),
 ):
-    sid = target_school_id(current_user, db)
-    school = resolve_school_or_404(db, sid)
-    ensure_active_subscription(school, current_user)
-    test = db.query(CbtTest).filter(CbtTest.id == test_id, CbtTest.school_id == sid).first()
+    school_id = resolve_school_id(session)
+    test = db.query(CbtTest).filter(CbtTest.id == test_id, CbtTest.school_id == school_id).first()
     if not test:
         raise HTTPException(status_code=404, detail="CBT test not found.")
 
+    marks_dec = Decimal(str(payload.marks))
     q = CbtQuestion(
         cbt_test_id=test.id,
         question_order=payload.question_order,
@@ -2055,134 +1914,86 @@ def add_cbt_question(
         option_b=payload.option_b.strip(),
         option_c=payload.option_c.strip(),
         option_d=payload.option_d.strip(),
-        correct_option=payload.correct_option.upper(),
-        marks=payload.marks,
+        correct_option=(payload.correct_option or "A").strip().upper(),
+        marks=marks_dec,
     )
     db.add(q)
-    db.flush()
-
-    all_qs = db.query(CbtQuestion).filter(CbtQuestion.cbt_test_id == test.id).all()
-    test.total_marks = sum((Decimal(item.marks) for item in all_qs), Decimal("0.00"))
+    test.total_marks = Decimal(str(test.total_marks or 0)) + marks_dec
     db.commit()
     db.refresh(q)
-    return {"id": q.id, "total_marks": float(test.total_marks)}
+    return {"id": q.id, "question_text": q.question_text}
 
 
-@app.post("/cbt/verify-pin")
+@app.post("/api/cbt/tests/{test_id}/admin-control")
+def cbt_admin_control(
+    test_id: int,
+    payload: CbtAdminControlRequest,
+    db: Session = Depends(get_db),
+    session: dict = Depends(require_roles("admin", "super_admin")),
+):
+    school_id = resolve_school_id(session)
+    test = db.query(CbtTest).filter(CbtTest.id == test_id, CbtTest.school_id == school_id).first()
+    if not test:
+        raise HTTPException(status_code=404, detail="CBT test not found.")
+
+    if isinstance(payload.is_active, bool):
+        test.is_active = payload.is_active
+    if isinstance(payload.is_locked, bool):
+        test.is_locked = payload.is_locked
+
+    db.commit()
+    return {"id": test.id, "is_active": test.is_active, "is_locked": test.is_locked}
+
+
 @app.post("/api/cbt/verify-pin")
-def verify_cbt_pin(payload: CbtPinVerifyRequest, db: Session = Depends(get_db)):
-    admission_no = payload.admission_number.strip()
-    pin_value = payload.cbt_pin.strip()
-
-    target_sid = payload.school_id
-    school: Optional[School] = None
-    if payload.school_code and payload.school_code.strip():
-        school = (
-            db.query(School)
-            .filter(School.school_code == payload.school_code.strip().upper())
-            .first()
-        )
-        if not school:
-            raise HTTPException(status_code=404, detail="School not found.")
-        target_sid = school.id
-    elif target_sid:
-        school = resolve_school_or_404(db, target_sid)
-
-    if not target_sid or not school:
-        raise HTTPException(status_code=400, detail="school_code or school_id is required.")
-
-    ensure_active_subscription(school)
+def verify_cbt_pin(payload: CbtVerifyPinRequest, db: Session = Depends(get_db)):
+    school = None
+    if payload.school_id:
+        school = db.query(School).filter(School.id == payload.school_id).first()
+    elif payload.school_code:
+        school = db.query(School).filter(School.school_code == payload.school_code.strip().upper()).first()
+    if not school:
+        raise HTTPException(status_code=404, detail="School not found.")
 
     student = (
         db.query(Student)
-        .filter(
-            Student.school_id == target_sid,
-            Student.admission_number.ilike(admission_no),
-        )
+        .filter(Student.school_id == school.id, Student.admission_number.ilike(payload.admission_number.strip()))
         .first()
     )
     if not student:
-        raise HTTPException(status_code=404, detail="Student not found for this school.")
+        raise HTTPException(status_code=404, detail="Student not found.")
 
-    if student.lifecycle_status != "ACTIVE":
-        raise HTTPException(status_code=403, detail="Student account is not active.")
-
-    if not student.cbt_pin_active or not student.cbt_pin or student.cbt_pin.strip() != pin_value:
+    if not student.cbt_pin_active or not student.cbt_pin or payload.cbt_pin.strip() != student.cbt_pin:
         raise HTTPException(status_code=401, detail="Invalid or inactive CBT PIN.")
 
-    tests_query = db.query(CbtTest).filter(
-        CbtTest.school_id == student.school_id,
-        CbtTest.class_id == student.class_id,
-        CbtTest.is_active.is_(True),
-        CbtTest.is_locked.is_(False),
-    )
-    if payload.test_id is not None:
-        tests_query = tests_query.filter(CbtTest.id == payload.test_id)
-
-    available_tests = tests_query.order_by(CbtTest.id.asc()).all()
-    if not available_tests:
-        raise HTTPException(
-            status_code=404,
-            detail="No active, unlocked CBT test is available for your class.",
+    test = None
+    if payload.test_id:
+        test = db.query(CbtTest).filter(CbtTest.id == payload.test_id, CbtTest.school_id == school.id).first()
+    if not test:
+        test = (
+            db.query(CbtTest)
+            .filter(CbtTest.school_id == school.id, CbtTest.is_active == True, CbtTest.is_locked == False)  # noqa: E712
+            .order_by(CbtTest.id.desc())
+            .first()
         )
-
-    selected_test = available_tests[0]
-
-    attempt = (
-        db.query(CbtAttempt)
-        .filter(
-            CbtAttempt.cbt_test_id == selected_test.id,
-            CbtAttempt.student_id == student.id,
-        )
-        .first()
-    )
-    if attempt and attempt.status in ("SUBMITTED", "AUTO_SUBMITTED"):
-        raise HTTPException(
-            status_code=409,
-            detail="You have already completed this CBT test.",
-        )
-
-    if not attempt:
-        attempt = CbtAttempt(
-            school_id=selected_test.school_id,
-            cbt_test_id=selected_test.id,
-            student_id=student.id,
-            total_marks=selected_test.total_marks,
-            status="IN_PROGRESS",
-            started_at=datetime.utcnow(),
-        )
-        db.add(attempt)
-        db.commit()
-        db.refresh(attempt)
+    if not test or not test.is_active or test.is_locked:
+        raise HTTPException(status_code=400, detail="CBT exam is currently locked or inactive.")
 
     questions = (
         db.query(CbtQuestion)
-        .filter(CbtQuestion.cbt_test_id == selected_test.id)
+        .filter(CbtQuestion.cbt_test_id == test.id)
         .order_by(CbtQuestion.question_order.asc(), CbtQuestion.id.asc())
         .all()
     )
 
     return {
         "verified": True,
-        "attempt_id": attempt.id,
-        "started_at": attempt.started_at.isoformat() if attempt.started_at else None,
-        "student": {
-            "id": student.id,
-            "school_id": student.school_id,
-            "class_id": student.class_id,
-            "admission_number": student.admission_number,
-            "full_name": student.full_name,
-        },
+        "student": {"id": student.id, "full_name": student.full_name, "admission_number": student.admission_number},
         "test": {
-            "id": selected_test.id,
-            "title": selected_test.title,
-            "subject_id": selected_test.subject_id,
-            "exam_type": selected_test.exam_type,
-            "session_label": selected_test.session_label,
-            "term_label": selected_test.term_label,
-            "duration_minutes": selected_test.duration_minutes,
-            "total_marks": float(selected_test.total_marks or 0),
-            "show_result_immediately": selected_test.show_result_immediately,
+            "id": test.id,
+            "title": test.title,
+            "duration_minutes": test.duration_minutes,
+            "total_marks": float(test.total_marks or 0),
         },
         "questions": [
             {
@@ -2193,845 +2004,310 @@ def verify_cbt_pin(payload: CbtPinVerifyRequest, db: Session = Depends(get_db)):
                 "option_b": q.option_b,
                 "option_c": q.option_c,
                 "option_d": q.option_d,
-                "marks": float(q.marks or 0),
+                "marks": float(q.marks or 1),
             }
             for q in questions
         ],
     }
 
 
-@app.post("/api/cbt/tests/{test_id}/admin-control")
-def admin_control_cbt_test(
-    test_id: int,
-    payload: CbtAdminControlRequest,
-    current_user: User = Depends(require_roles(["admin"])),
-    db: Session = Depends(get_db),
-):
-    sid = target_school_id(current_user, db)
-    school = resolve_school_or_404(db, sid)
-    ensure_active_subscription(school, current_user)
-    test = db.query(CbtTest).filter(CbtTest.id == test_id, CbtTest.school_id == sid).first()
-    if not test:
-        raise HTTPException(status_code=404, detail="CBT test not found.")
-
-    if payload.is_active is not None:
-        test.is_active = payload.is_active
-    if payload.is_locked is not None:
-        test.is_locked = payload.is_locked
-
-    log_audit(
-        db,
-        sid,
-        current_user,
-        "CBT_ADMIN_CONTROL",
-        "CbtTest",
-        test.id,
-        f"is_active={test.is_active}, is_locked={test.is_locked}",
-    )
-    db.commit()
-    return {"id": test.id, "is_active": test.is_active, "is_locked": test.is_locked}
-
-
 @app.post("/api/cbt/tests/{test_id}/submit")
-def submit_cbt_attempt(
+def submit_cbt_test(
     test_id: int,
     payload: CbtSubmitRequest,
     db: Session = Depends(get_db),
+    session: dict = Depends(get_current_session),
 ):
-    test = db.query(CbtTest).filter(CbtTest.id == test_id).first()
+    school_id = resolve_school_id(session)
+    test = db.query(CbtTest).filter(CbtTest.id == test_id, CbtTest.school_id == school_id).first()
     if not test:
         raise HTTPException(status_code=404, detail="CBT test not found.")
-    if not test.is_active or test.is_locked:
-        raise HTTPException(status_code=403, detail="This CBT test is currently locked or inactive.")
 
-    school = resolve_school_or_404(db, test.school_id)
-    ensure_active_subscription(school)
-
-    student = (
-        db.query(Student)
-        .filter(Student.id == payload.student_id, Student.school_id == test.school_id, Student.lifecycle_status == "ACTIVE")
-        .first()
-    )
+    student = db.query(Student).filter(Student.id == payload.student_id, Student.school_id == school_id).first()
     if not student:
-        raise HTTPException(status_code=403, detail="Active student account required.")
-    if not student.cbt_pin_active:
-        raise HTTPException(status_code=403, detail="Student CBT PIN is inactive.")
-    if student.class_id != test.class_id:
-        raise HTTPException(status_code=403, detail="This CBT test is not assigned to your class.")
+        raise HTTPException(status_code=404, detail="Student not found.")
 
     questions = db.query(CbtQuestion).filter(CbtQuestion.cbt_test_id == test.id).all()
-    answers_by_q = {item.question_id: (item.selected_option or "").upper() for item in payload.answers}
+    q_map = {q.id: q for q in questions}
+    answer_map = {a.question_id: (a.selected_option or "").strip().upper() for a in payload.answers}
 
-    total_marks = sum((Decimal(q.marks) for q in questions), Decimal("0.00"))
-    earned = Decimal("0.00")
+    total_marks = sum((Decimal(str(q.marks or 1)) for q in questions), Decimal("0.00"))
+    score_obtained = Decimal("0.00")
+    graded_rows = []
+
+    for q in questions:
+        chosen = answer_map.get(q.id) or None
+        correct = (q.correct_option or "").strip().upper()
+        is_right = bool(chosen and chosen == correct)
+        marks_q = Decimal(str(q.marks or 1)) if is_right else Decimal("0.00")
+        score_obtained += marks_q
+        graded_rows.append((q.id, chosen, is_right, marks_q))
+
+    pct = Decimal("0.00")
+    if total_marks > 0:
+        pct = ((score_obtained / total_marks) * Decimal("100.00")).quantize(Decimal("0.01"))
 
     attempt = (
         db.query(CbtAttempt)
         .filter(CbtAttempt.cbt_test_id == test.id, CbtAttempt.student_id == student.id)
         .first()
     )
-    if attempt and attempt.status in ("SUBMITTED", "AUTO_SUBMITTED"):
-        raise HTTPException(status_code=400, detail="You have already submitted this CBT test.")
-
     if not attempt:
         attempt = CbtAttempt(
-            school_id=test.school_id,
+            school_id=school_id,
             cbt_test_id=test.id,
             student_id=student.id,
-            total_marks=total_marks,
         )
         db.add(attempt)
         db.flush()
 
-    db.query(CbtAnswer).filter(CbtAnswer.attempt_id == attempt.id).delete()
-
-    for q in questions:
-        chosen = answers_by_q.get(q.id, "")
-        is_right = chosen == (q.correct_option or "").upper()
-        awarded = Decimal(q.marks) if is_right else Decimal("0.00")
-        earned += awarded
-        db.add(
-            CbtAnswer(
-                attempt_id=attempt.id,
-                question_id=q.id,
-                selected_option=chosen or None,
-                is_correct=is_right,
-                marks_awarded=awarded,
-            )
-        )
-
-    attempt.score_obtained = earned
+    attempt.score_obtained = score_obtained
     attempt.total_marks = total_marks
-    attempt.percentage = (earned / total_marks * Decimal("100")) if total_marks > 0 else Decimal("0.00")
+    attempt.percentage = pct
     attempt.status = "SUBMITTED"
     attempt.submitted_at = datetime.utcnow()
 
-    if test.sync_target in ("CA1", "CA2", "EXAM"):
-        sc = (
-            db.query(StudentScore)
-            .filter(
-                StudentScore.school_id == test.school_id,
-                StudentScore.student_id == student.id,
-                StudentScore.subject_id == test.subject_id,
-                StudentScore.session_label == test.session_label,
-                StudentScore.term_label == test.term_label,
+    db.query(CbtAnswer).filter(CbtAnswer.attempt_id == attempt.id).delete()
+    for q_id, chosen, is_right, marks_q in graded_rows:
+        db.add(
+            CbtAnswer(
+                attempt_id=attempt.id,
+                question_id=q_id,
+                selected_option=chosen,
+                is_correct=is_right,
+                marks_awarded=marks_q,
             )
-            .first()
         )
-        if not sc:
-            sc = StudentScore(
-                school_id=test.school_id,
-                student_id=student.id,
-                class_id=test.class_id,
-                subject_id=test.subject_id,
-                session_label=test.session_label,
-                term_label=test.term_label,
-            )
-            db.add(sc)
-            db.flush()
-
-        if not sc.is_locked:
-            if test.sync_target == "CA1":
-                sc.ca1_score = earned
-            elif test.sync_target == "CA2":
-                sc.ca2_score = earned
-            elif test.sync_target == "EXAM":
-                sc.exam_score = earned
-            sc.total_score = Decimal(sc.ca1_score or 0) + Decimal(sc.ca2_score or 0) + Decimal(sc.exam_score or 0)
-            sc.grade, sc.remark = compute_grade_and_remark(sc.total_score)
 
     db.commit()
     return {
         "attempt_id": attempt.id,
-        "score_obtained": float(attempt.score_obtained),
-        "total_marks": float(attempt.total_marks),
-        "percentage": float(attempt.percentage),
-        "show_result_immediately": test.show_result_immediately,
+        "score_obtained": float(score_obtained),
+        "total_marks": float(total_marks),
+        "percentage": float(pct),
+        "status": attempt.status,
     }
 
 
-# --- Scores, Domains & Discipline ---
-@app.get("/api/scores")
-def list_scores(
+@app.get("/api/cbt/results")
+def list_cbt_results(
     class_id: Optional[int] = None,
     subject_id: Optional[int] = None,
-    current_user: User = Depends(get_current_user),
+    test_id: Optional[int] = None,
+    school_id: Optional[int] = None,
     db: Session = Depends(get_db),
+    session: dict = Depends(require_roles("teacher", "vp", "admin", "super_admin")),
 ):
-    sid = target_school_id(current_user, db)
-    q = db.query(StudentScore).filter(StudentScore.school_id == sid)
+    target_school_id = resolve_school_id(session, school_id)
+
+    query = (
+        db.query(CbtAttempt, CbtTest, Student, SchoolClass, Subject)
+        .join(CbtTest, CbtAttempt.cbt_test_id == CbtTest.id)
+        .join(Student, CbtAttempt.student_id == Student.id)
+        .outerjoin(SchoolClass, Student.class_id == SchoolClass.id)
+        .outerjoin(Subject, CbtTest.subject_id == Subject.id)
+        .filter(CbtAttempt.school_id == target_school_id)
+    )
+
+    if test_id:
+        query = query.filter(CbtAttempt.cbt_test_id == test_id)
     if class_id:
-        q = q.filter(StudentScore.class_id == class_id)
+        query = query.filter((CbtTest.class_id == class_id) | (Student.class_id == class_id))
     if subject_id:
-        q = q.filter(StudentScore.subject_id == subject_id)
-    rows = q.order_by(StudentScore.id.asc()).all()
-    return [
-        {
-            "id": r.id,
-            "student_id": r.student_id,
-            "class_id": r.class_id,
-            "subject_id": r.subject_id,
-            "session_label": r.session_label,
-            "term_label": r.term_label,
-            "ca1_score": float(r.ca1_score),
-            "ca2_score": float(r.ca2_score),
-            "exam_score": float(r.exam_score),
-            "total_score": float(r.total_score),
-            "grade": r.grade,
-            "remark": r.remark,
-            "is_locked": r.is_locked,
-        }
-        for r in rows
-    ]
+        query = query.filter(CbtTest.subject_id == subject_id)
+
+    rows = query.order_by(CbtAttempt.submitted_at.desc(), CbtAttempt.id.desc()).all()
+    results = []
+    for attempt, test, student, sclass, subj in rows:
+        results.append(
+            {
+                "attempt_id": attempt.id,
+                "test_id": test.id,
+                "test_title": test.title,
+                "exam_type": test.exam_type,
+                "class_id": student.class_id or test.class_id,
+                "class_name": sclass.name if sclass else f"Class #{student.class_id or test.class_id}",
+                "subject_id": test.subject_id,
+                "subject_name": subj.name if subj else f"Subject #{test.subject_id}",
+                "student_id": student.id,
+                "student_name": student.full_name,
+                "admission_number": student.admission_number,
+                "score_obtained": float(attempt.score_obtained or 0),
+                "total_marks": float(attempt.total_marks or 0),
+                "percentage": float(attempt.percentage or 0),
+                "status": attempt.status,
+                "submitted_at": attempt.submitted_at.isoformat() if attempt.submitted_at else None,
+            }
+        )
+
+    return {"results": results, "count": len(results)}
 
 
-@app.post("/api/scores")
-def upsert_score(
-    payload: ScoreUpsertRequest,
-    current_user: User = Depends(require_roles(["teacher", "vp", "admin"])),
+# ---------------------------------------------------------------------------
+# Scores & Report Card Endpoints
+# ---------------------------------------------------------------------------
+
+@app.post("/api/scores", status_code=201)
+def save_score(
+    payload: ScoreCreateRequest,
     db: Session = Depends(get_db),
+    session: dict = Depends(require_roles("teacher", "vp", "admin", "super_admin")),
 ):
-    sid = target_school_id(current_user, db)
-    school = resolve_school_or_404(db, sid)
-    ensure_active_subscription(school, current_user)
-    sess = payload.session_label or school.current_session
-    term = payload.term_label or school.current_term
+    school_id = resolve_school_id(session)
+    school = db.query(School).filter(School.id == school_id).first()
+    sess_label = school.current_session if school else "2026/2027"
+    term_label = school.current_term if school else "First Term"
 
-    sc = (
+    total = float(payload.ca1_score) + float(payload.ca2_score) + float(payload.exam_score)
+    grade, remark = compute_grade_and_remark(total)
+
+    rec = (
         db.query(StudentScore)
         .filter(
-            StudentScore.school_id == sid,
+            StudentScore.school_id == school_id,
             StudentScore.student_id == payload.student_id,
             StudentScore.subject_id == payload.subject_id,
-            StudentScore.session_label == sess,
-            StudentScore.term_label == term,
+            StudentScore.session_label == sess_label,
+            StudentScore.term_label == term_label,
         )
         .first()
     )
-    if sc and sc.is_locked and current_user.role not in ("admin", "super_admin"):
-        raise HTTPException(status_code=403, detail="This score sheet is locked by Admin.")
-
-    total = Decimal(payload.ca1_score) + Decimal(payload.ca2_score) + Decimal(payload.exam_score)
-    grade, auto_remark = compute_grade_and_remark(total)
-
-    if not sc:
-        sc = StudentScore(
-            school_id=sid,
+    if not rec:
+        rec = StudentScore(
+            school_id=school_id,
             student_id=payload.student_id,
             class_id=payload.class_id,
             subject_id=payload.subject_id,
-            session_label=sess,
-            term_label=term,
+            session_label=sess_label,
+            term_label=term_label,
         )
-        db.add(sc)
+        db.add(rec)
 
-    sc.ca1_score = payload.ca1_score
-    sc.ca2_score = payload.ca2_score
-    sc.exam_score = payload.exam_score
-    sc.total_score = total
-    sc.grade = grade
-    sc.remark = payload.remark or auto_remark
-    sc.updated_by_user_id = current_user.id
-
+    rec.ca1_score = Decimal(str(payload.ca1_score))
+    rec.ca2_score = Decimal(str(payload.ca2_score))
+    rec.exam_score = Decimal(str(payload.exam_score))
+    rec.total_score = Decimal(str(total))
+    rec.grade = grade
+    rec.remark = remark
+    rec.updated_by_user_id = session.get("user_id")
     db.commit()
-    db.refresh(sc)
-    return {
-        "id": sc.id,
-        "student_id": sc.student_id,
-        "total_score": float(sc.total_score),
-        "grade": sc.grade,
-        "remark": sc.remark,
-        "is_locked": sc.is_locked,
-    }
+    db.refresh(rec)
+    return {"id": rec.id, "total": total, "grade": grade, "remark": remark}
 
 
-@app.post("/api/scores/lock")
-def lock_or_unlock_scores(
-    payload: ScoreLockRequest,
-    current_user: User = Depends(require_roles(["admin"])),
-    db: Session = Depends(get_db),
-):
-    sid = target_school_id(current_user, db)
-    school = resolve_school_or_404(db, sid)
-    ensure_active_subscription(school, current_user)
-    q = db.query(StudentScore).filter(
-        StudentScore.school_id == sid,
-        StudentScore.class_id == payload.class_id,
-        StudentScore.session_label == (payload.session_label or school.current_session),
-        StudentScore.term_label == (payload.term_label or school.current_term),
-    )
-    if payload.subject_id:
-        q = q.filter(StudentScore.subject_id == payload.subject_id)
-
-    count = q.update({"is_locked": payload.is_locked}, synchronize_session=False)
-    log_audit(db, sid, current_user, "SCORE_SHEET_LOCK", "StudentScore", payload.class_id, f"is_locked={payload.is_locked}, count={count}")
-    db.commit()
-    return {"updated_rows": count, "is_locked": payload.is_locked}
-
-
-@app.post("/api/domains")
-def upsert_domains(
-    payload: DomainRatingUpsertRequest,
-    current_user: User = Depends(require_roles(["teacher", "vp", "admin"])),
-    db: Session = Depends(get_db),
-):
-    sid = target_school_id(current_user, db)
-    school = resolve_school_or_404(db, sid)
-    ensure_active_subscription(school, current_user)
-    sess = payload.session_label or school.current_session
-    term = payload.term_label or school.current_term
-
-    dom = (
-        db.query(StudentDomainRating)
-        .filter(
-            StudentDomainRating.school_id == sid,
-            StudentDomainRating.student_id == payload.student_id,
-            StudentDomainRating.session_label == sess,
-            StudentDomainRating.term_label == term,
-        )
-        .first()
-    )
-    if not dom:
-        dom = StudentDomainRating(
-            school_id=sid,
-            student_id=payload.student_id,
-            session_label=sess,
-            term_label=term,
-        )
-        db.add(dom)
-
-    for field in (
-        "punctuality",
-        "attendance_rating",
-        "self_control",
-        "neatness",
-        "responsibility",
-        "diligence",
-        "attentiveness",
-        "legibility",
-        "accuracy",
-        "sports_and_games",
-        "teacher_remark",
-        "vp_remark",
-        "principal_remark",
-    ):
-        val = getattr(payload, field)
-        if val is not None:
-            setattr(dom, field, val)
-
-    db.commit()
-    db.refresh(dom)
-    return {"id": dom.id, "student_id": dom.student_id}
-
-
-@app.get("/api/discipline")
-def list_discipline_logs(
-    current_user: User = Depends(require_roles(["admin", "vp", "teacher"])),
-    db: Session = Depends(get_db),
-):
-    sid = target_school_id(current_user, db)
-    rows = db.query(StudentDisciplineLog).filter(StudentDisciplineLog.school_id == sid).order_by(StudentDisciplineLog.id.desc()).all()
-    return [
-        {
-            "id": r.id,
-            "student_id": r.student_id,
-            "incident_date": r.incident_date,
-            "category": r.category,
-            "severity": r.severity,
-            "description": r.description,
-            "action_taken": r.action_taken,
-            "status": r.status,
-            "session_label": r.session_label,
-            "term_label": r.term_label,
-        }
-        for r in rows
-    ]
-
-
-@app.post("/api/discipline", status_code=status.HTTP_201_CREATED)
-def create_discipline_log(
-    payload: DisciplineLogCreateRequest,
-    current_user: User = Depends(require_roles(["vp", "admin", "teacher"])),
-    db: Session = Depends(get_db),
-):
-    sid = target_school_id(current_user, db)
-    school = resolve_school_or_404(db, sid)
-    ensure_active_subscription(school, current_user)
-    row = StudentDisciplineLog(
-        school_id=sid,
-        student_id=payload.student_id,
-        reported_by_user_id=current_user.id,
-        vp_reviewed_by_id=current_user.id if current_user.role == "vp" else None,
-        session_label=payload.session_label or school.current_session,
-        term_label=payload.term_label or school.current_term,
-        incident_date=payload.incident_date or now_wat_date(),
-        category=payload.category,
-        severity=payload.severity,
-        description=payload.description,
-        action_taken=payload.action_taken,
-        status=payload.status,
-    )
-    db.add(row)
-    db.commit()
-    db.refresh(row)
-    return {"id": row.id, "category": row.category, "status": row.status}
-
-
-# --- Bursar Section ---
-@app.get("/api/bursar/overview")
-def bursar_overview(
-    current_user: User = Depends(require_roles(["bursar", "admin", "vp"])),
-    db: Session = Depends(get_db),
-):
-    sid = target_school_id(current_user, db)
-    school = resolve_school_or_404(db, sid)
-    structures = db.query(FeeStructure).filter(FeeStructure.school_id == sid).order_by(FeeStructure.id.desc()).all()
-    accounts = db.query(StudentFeeAccount).filter(StudentFeeAccount.school_id == sid).order_by(StudentFeeAccount.id.desc()).all()
-    payments = db.query(FeePayment).filter(FeePayment.school_id == sid).order_by(FeePayment.id.desc()).all()
-    reminders = db.query(FeeReminder).filter(FeeReminder.school_id == sid).order_by(FeeReminder.id.desc()).all()
-
-    students_map = {st.id: st for st in db.query(Student).filter(Student.school_id == sid).all()}
-    classes_map = {c.id: c.name for c in db.query(SchoolClass).filter(SchoolClass.school_id == sid).all()}
-
-    total_billed = sum((Decimal(a.total_payable or 0) for a in accounts), Decimal("0.00"))
-    total_collected = sum((Decimal(p.amount_paid or 0) for p in payments), Decimal("0.00"))
-    total_outstanding = sum((Decimal(a.balance_due or 0) for a in accounts if Decimal(a.balance_due or 0) > 0), Decimal("0.00"))
-
-    return {
-        "summary": {
-            "total_billed": float(total_billed),
-            "total_collected": float(total_collected),
-            "total_outstanding": float(total_outstanding),
-            "debtor_count": sum(1 for a in accounts if Decimal(a.balance_due or 0) > 0),
-        },
-        "fee_structures": [
-            {
-                "id": f.id,
-                "class_id": f.class_id,
-                "class_name": classes_map.get(f.class_id, "All Classes"),
-                "session_label": f.session_label,
-                "term_label": f.term_label,
-                "tuition_fee": float(f.tuition_fee),
-                "exam_fee": float(f.exam_fee),
-                "sport_wear_fee": float(f.sport_wear_fee),
-                "lesson_fee": float(f.lesson_fee),
-                "pta_and_other_fee": float(f.pta_and_other_fee),
-                "total_amount": float(f.total_amount),
-            }
-            for f in structures
-        ],
-        "accounts": [
-            {
-                "id": a.id,
-                "student_id": a.student_id,
-                "student_name": students_map[a.student_id].full_name if a.student_id in students_map else "Student",
-                "admission_number": students_map[a.student_id].admission_number if a.student_id in students_map else "",
-                "class_name": classes_map.get(students_map[a.student_id].class_id, "") if a.student_id in students_map else "",
-                "parent_name": students_map[a.student_id].parent_name if a.student_id in students_map else "Parent",
-                "parent_phone": students_map[a.student_id].parent_phone if a.student_id in students_map else "",
-                "parent_whatsapp": students_map[a.student_id].parent_whatsapp if a.student_id in students_map else "",
-                "session_label": a.session_label,
-                "term_label": a.term_label,
-                "balance_brought_forward": float(a.balance_brought_forward),
-                "current_term_bill": float(a.current_term_bill),
-                "discount_amount": float(a.discount_amount),
-                "discount_reason": a.discount_reason,
-                "total_payable": float(a.total_payable),
-                "amount_paid": float(a.amount_paid),
-                "balance_due": float(a.balance_due),
-            }
-            for a in accounts
-        ],
-        "payments": [
-            {
-                "id": p.id,
-                "receipt_number": p.receipt_number,
-                "student_id": p.student_id,
-                "student_name": students_map[p.student_id].full_name if p.student_id in students_map else "Student",
-                "admission_number": students_map[p.student_id].admission_number if p.student_id in students_map else "",
-                "session_label": p.session_label,
-                "term_label": p.term_label,
-                "amount_paid": float(p.amount_paid),
-                "payment_method": p.payment_method,
-                "reference_code": p.reference_code,
-                "notes": p.notes,
-                "paid_at": p.paid_at.isoformat(),
-            }
-            for p in payments
-        ],
-        "reminders": [
-            {
-                "id": r.id,
-                "student_id": r.student_id,
-                "student_name": students_map[r.student_id].full_name if r.student_id in students_map else "Student",
-                "channel": r.channel,
-                "recipient_phone": r.recipient_phone,
-                "balance_at_reminder": float(r.balance_at_reminder),
-                "delivery_status": r.delivery_status,
-                "sent_at": r.sent_at.isoformat(),
-            }
-            for r in reminders
-        ],
-        "school_templates": {
-            "whatsapp": school.whatsapp_reminder_template,
-            "sms": school.sms_reminder_template,
-        },
-    }
-
-
-@app.post("/api/bursar/fee-structures", status_code=status.HTTP_201_CREATED)
-def create_fee_structure(
-    payload: FeeStructureCreateRequest,
-    current_user: User = Depends(require_roles(["bursar", "admin"])),
-    db: Session = Depends(get_db),
-):
-    sid = target_school_id(current_user, db)
-    school = resolve_school_or_404(db, sid)
-    ensure_active_subscription(school, current_user)
-    total = (
-        Decimal(payload.tuition_fee)
-        + Decimal(payload.exam_fee)
-        + Decimal(payload.sport_wear_fee)
-        + Decimal(payload.lesson_fee)
-        + Decimal(payload.pta_and_other_fee)
-    )
-    fs = FeeStructure(
-        school_id=sid,
-        class_id=payload.class_id,
-        session_label=payload.session_label or school.current_session,
-        term_label=payload.term_label or school.current_term,
-        tuition_fee=payload.tuition_fee,
-        exam_fee=payload.exam_fee,
-        sport_wear_fee=payload.sport_wear_fee,
-        lesson_fee=payload.lesson_fee,
-        pta_and_other_fee=payload.pta_and_other_fee,
-        total_amount=total,
-    )
-    db.add(fs)
-    db.commit()
-    db.refresh(fs)
-    return {"id": fs.id, "total_amount": float(fs.total_amount)}
-
-
-@app.post("/api/bursar/accounts")
-def upsert_student_fee_account(
-    payload: StudentFeeAccountUpsertRequest,
-    current_user: User = Depends(require_roles(["bursar", "admin"])),
-    db: Session = Depends(get_db),
-):
-    sid = target_school_id(current_user, db)
-    school = resolve_school_or_404(db, sid)
-    ensure_active_subscription(school, current_user)
-    sess = payload.session_label or school.current_session
-    term = payload.term_label or school.current_term
-
-    acct = (
-        db.query(StudentFeeAccount)
-        .filter(
-            StudentFeeAccount.school_id == sid,
-            StudentFeeAccount.student_id == payload.student_id,
-            StudentFeeAccount.session_label == sess,
-            StudentFeeAccount.term_label == term,
-        )
-        .first()
-    )
-    if not acct:
-        acct = StudentFeeAccount(
-            school_id=sid,
-            student_id=payload.student_id,
-            session_label=sess,
-            term_label=term,
-            amount_paid=Decimal("0.00"),
-        )
-        db.add(acct)
-
-    acct.balance_brought_forward = payload.balance_brought_forward
-    acct.current_term_bill = payload.current_term_bill
-    acct.discount_amount = payload.discount_amount
-    acct.discount_reason = payload.discount_reason
-    payable = max(
-        Decimal("0.00"),
-        Decimal(acct.balance_brought_forward) + Decimal(acct.current_term_bill) - Decimal(acct.discount_amount),
-    )
-    acct.total_payable = payable
-    acct.balance_due = max(Decimal("0.00"), payable - Decimal(acct.amount_paid or 0))
-
-    db.commit()
-    db.refresh(acct)
-    return {
-        "id": acct.id,
-        "total_payable": float(acct.total_payable),
-        "amount_paid": float(acct.amount_paid),
-        "balance_due": float(acct.balance_due),
-    }
-
-
-@app.post("/api/bursar/payments", status_code=status.HTTP_201_CREATED)
-def record_fee_payment(
-    payload: FeePaymentCreateRequest,
-    current_user: User = Depends(require_roles(["bursar", "admin"])),
-    db: Session = Depends(get_db),
-):
-    sid = target_school_id(current_user, db)
-    school = resolve_school_or_404(db, sid)
-    ensure_active_subscription(school, current_user)
-    sess = payload.session_label or school.current_session
-    term = payload.term_label or school.current_term
-
-    acct = (
-        db.query(StudentFeeAccount)
-        .filter(
-            StudentFeeAccount.school_id == sid,
-            StudentFeeAccount.student_id == payload.student_id,
-            StudentFeeAccount.session_label == sess,
-            StudentFeeAccount.term_label == term,
-        )
-        .first()
-    )
-    if not acct:
-        acct = StudentFeeAccount(
-            school_id=sid,
-            student_id=payload.student_id,
-            session_label=sess,
-            term_label=term,
-            total_payable=payload.amount_paid,
-            amount_paid=Decimal("0.00"),
-            balance_due=Decimal("0.00"),
-        )
-        db.add(acct)
-        db.flush()
-
-    acct.amount_paid = Decimal(acct.amount_paid or 0) + Decimal(payload.amount_paid)
-    acct.balance_due = max(Decimal("0.00"), Decimal(acct.total_payable or 0) - Decimal(acct.amount_paid))
-
-    receipt_no = f"RCP-{school.school_code}-{secrets.token_hex(3).upper()}"
-    payment = FeePayment(
-        school_id=sid,
-        student_id=payload.student_id,
-        fee_account_id=acct.id,
-        receipt_number=receipt_no,
-        session_label=sess,
-        term_label=term,
-        amount_paid=payload.amount_paid,
-        payment_method=payload.payment_method,
-        reference_code=payload.reference_code,
-        notes=payload.notes,
-        recorded_by_bursar_id=current_user.id,
-    )
-    db.add(payment)
-    db.flush()
-    log_audit(db, sid, current_user, "RECORD_PAYMENT", "FeePayment", payment.id, f"Receipt {receipt_no}: {payload.amount_paid}")
-    db.commit()
-    return {
-        "id": payment.id,
-        "receipt_number": receipt_no,
-        "amount_paid": float(payment.amount_paid),
-        "new_balance_due": float(acct.balance_due),
-    }
-
-
-@app.post("/api/bursar/reminders")
-def log_and_build_fee_reminder(
-    payload: FeeReminderDispatchRequest,
-    current_user: User = Depends(require_roles(["bursar", "admin"])),
-    db: Session = Depends(get_db),
-):
-    sid = target_school_id(current_user, db)
-    school = resolve_school_or_404(db, sid)
-    ensure_active_subscription(school, current_user)
-    student = db.query(Student).filter(Student.id == payload.student_id, Student.school_id == sid).first()
-    if not student:
-        raise HTTPException(status_code=404, detail="Student not found.")
-
-    cls = db.query(SchoolClass).filter(SchoolClass.id == student.class_id).first() if student.class_id else None
-    acct = (
-        db.query(StudentFeeAccount)
-        .filter(
-            StudentFeeAccount.school_id == sid,
-            StudentFeeAccount.student_id == student.id,
-            StudentFeeAccount.session_label == school.current_session,
-            StudentFeeAccount.term_label == school.current_term,
-        )
-        .first()
-    )
-    bal = Decimal(acct.balance_due or 0) if acct else Decimal("0.00")
-    bal_str = f"₦{bal:,.2f}"
-
-    default_tpl = (
-        school.whatsapp_reminder_template
-        if payload.channel == "WHATSAPP"
-        else school.sms_reminder_template
-    ) or (
-        "Dear {parent_name}, reminder from {school_name} for {student_name} ({class_name}) "
-        "{term} {session} outstanding balance: {balance}."
-    )
-
-    msg = (payload.custom_message or default_tpl).format(
-        parent_name=student.parent_name or "Parent/Guardian",
-        school_name=school.name or DEFAULT_SCHOOL_NAME,
-        student_name=student.full_name,
-        class_name=cls.name if cls else "",
-        term=school.current_term,
-        session=school.current_session,
-        balance=bal_str,
-    )
-
-    raw_phone = (student.parent_whatsapp if payload.channel == "WHATSAPP" else student.parent_phone) or student.parent_phone or ""
-    digits = "".join(ch for ch in raw_phone if ch.isdigit())
-    if digits.startswith("0") and len(digits) == 11:
-        digits = "234" + digits[1:]
-
-    wa_url = f"https://wa.me/{digits}?text={quote(msg)}" if digits else None
-    sms_url = f"sms:+{digits}?body={quote(msg)}" if digits else None
-
-    rem = FeeReminder(
-        school_id=sid,
-        student_id=student.id,
-        channel=payload.channel,
-        recipient_phone=digits or raw_phone,
-        balance_at_reminder=bal,
-        message_preview=msg,
-        delivery_status="LAUNCHED",
-        sent_by_user_id=current_user.id,
-    )
-    db.add(rem)
-    db.commit()
-    return {
-        "reminder_id": rem.id,
-        "channel": payload.channel,
-        "recipient_phone": digits,
-        "message": msg,
-        "whatsapp_url": wa_url,
-        "sms_url": sms_url,
-    }
-
-
-# --- Report Card Payload ---
 @app.get("/api/report-card/{student_id}")
 def get_report_card(
     student_id: int,
-    session_label: Optional[str] = None,
-    term_label: Optional[str] = None,
     db: Session = Depends(get_db),
+    session: dict = Depends(get_current_session),
 ):
-    student = db.query(Student).filter(Student.id == student_id).first()
+    school_id = resolve_school_id(session)
+    student = db.query(Student).filter(Student.id == student_id, Student.school_id == school_id).first()
     if not student:
         raise HTTPException(status_code=404, detail="Student not found.")
 
-    school = resolve_school_or_404(db, student.school_id)
-    sess = session_label or school.current_session
-    term = term_label or school.current_term
+    school = db.query(School).filter(School.id == school_id).first()
+    sess_label = school.current_session if school else "2026/2027"
+    term_label = school.current_term if school else "First Term"
 
-    cls = db.query(SchoolClass).filter(SchoolClass.id == student.class_id).first() if student.class_id else None
-    classmates = db.query(Student).filter(Student.school_id == school.id, Student.class_id == student.class_id).all() if student.class_id else [student]
-
-    subjects_map = {s.id: s.name for s in db.query(Subject).filter(Subject.school_id == school.id).all()}
-    scores = (
-        db.query(StudentScore)
+    lock_rec = (
+        db.query(ReportCardLock)
         .filter(
-            StudentScore.school_id == school.id,
+            ReportCardLock.school_id == school_id,
+            ReportCardLock.student_id == student.id,
+            ReportCardLock.session_label == sess_label,
+            ReportCardLock.term_label == term_label,
+        )
+        .first()
+    )
+    is_locked = lock_rec.is_locked if lock_rec is not None else bool(student.report_card_locked)
+    if is_locked and session.get("mode") == "student_parent":
+        raise HTTPException(status_code=403, detail="This report card is currently locked by school administration.")
+
+    scores_q = (
+        db.query(StudentScore, Subject)
+        .join(Subject, StudentScore.subject_id == Subject.id)
+        .filter(
+            StudentScore.school_id == school_id,
             StudentScore.student_id == student.id,
-            StudentScore.session_label == sess,
-            StudentScore.term_label == term,
+            StudentScore.session_label == sess_label,
+            StudentScore.term_label == term_label,
         )
         .all()
     )
 
-    subject_rows = [
-        {
-            "subject_name": subjects_map.get(sc.subject_id, "Subject"),
-            "ca1": float(sc.ca1_score),
-            "ca2": float(sc.ca2_score),
-            "exam": float(sc.exam_score),
-            "total": float(sc.total_score),
-            "grade": sc.grade or "",
-            "remark": sc.remark or "",
-        }
-        for sc in scores
-    ]
-
-    overall_total = sum((Decimal(r["total"]) for r in subject_rows), Decimal("0.00"))
-    count_subj = len(subject_rows)
-    average_val = (overall_total / Decimal(count_subj)) if count_subj > 0 else Decimal("0.00")
-
-    att_records = (
-        db.query(StudentAttendance)
-        .filter(
-            StudentAttendance.school_id == school.id,
-            StudentAttendance.student_id == student.id,
-            StudentAttendance.session_label == sess,
-            StudentAttendance.term_label == term,
+    score_items = []
+    overall_total = 0.0
+    for sc_row, subj in scores_q:
+        tot = float(sc_row.total_score or 0)
+        overall_total += tot
+        score_items.append(
+            {
+                "subject_name": subj.name,
+                "ca1": float(sc_row.ca1_score or 0),
+                "ca2": float(sc_row.ca2_score or 0),
+                "exam": float(sc_row.exam_score or 0),
+                "total": tot,
+                "grade": sc_row.grade or "-",
+                "remark": sc_row.remark or "-",
+            }
         )
-        .all()
-    )
-    present_cnt = sum(1 for a in att_records if a.status == "PRESENT")
-    absent_cnt = sum(1 for a in att_records if a.status == "ABSENT")
-    opened_cnt = len(att_records)
+
+    subj_count = len(score_items)
+    avg_score = round(overall_total / subj_count, 2) if subj_count else 0.0
+    pct_str = f"{round(avg_score, 1)}%" if subj_count else "0%"
 
     dom = (
         db.query(StudentDomainRating)
         .filter(
-            StudentDomainRating.school_id == school.id,
+            StudentDomainRating.school_id == school_id,
             StudentDomainRating.student_id == student.id,
-            StudentDomainRating.session_label == sess,
-            StudentDomainRating.term_label == term,
+            StudentDomainRating.session_label == sess_label,
+            StudentDomainRating.term_label == term_label,
         )
         .first()
     )
 
-    fee_acct = (
+    acct = (
         db.query(StudentFeeAccount)
         .filter(
-            StudentFeeAccount.school_id == school.id,
+            StudentFeeAccount.school_id == school_id,
             StudentFeeAccount.student_id == student.id,
-            StudentFeeAccount.session_label == sess,
-            StudentFeeAccount.term_label == term,
+            StudentFeeAccount.session_label == sess_label,
+            StudentFeeAccount.term_label == term_label,
         )
         .first()
     )
-    fee_struct = (
-        db.query(FeeStructure)
-        .filter(
-            FeeStructure.school_id == school.id,
-            FeeStructure.class_id == student.class_id,
-            FeeStructure.session_label == sess,
-            FeeStructure.term_label == term,
-        )
-        .first()
+
+    class_count = (
+        db.query(Student)
+        .filter(Student.school_id == school_id, Student.class_id == student.class_id)
+        .count()
+        if student.class_id
+        else 0
     )
 
     return {
-        "school": {
-            "name": school.name or DEFAULT_SCHOOL_NAME,
-            "motto": school.motto,
-            "address": school.address,
-            "phone": school.phone,
-            "email": school.email,
-            "logo_data": school.logo_data,
-            "closing_date": school.closing_date,
-            "resumption_date": school.resumption_date,
-        },
+        "school": serialize_school(school) if school else {},
         "student": {
             "id": student.id,
-            "admission_number": student.admission_number,
             "full_name": student.full_name,
-            "gender": student.gender,
-            "date_of_birth": student.date_of_birth,
+            "admission_number": student.admission_number,
+            "class_name": student.school_class.name if student.school_class else "",
+            "number_in_class": class_count,
             "passport_data": student.passport_data,
-            "class_name": cls.name if cls else "",
-            "number_in_class": len(classmates),
+            "report_card_locked": is_locked,
         },
         "term_summary": {
-            "session": sess,
-            "term": term,
-            "times_opened": opened_cnt,
-            "times_present": present_cnt,
-            "times_absent": absent_cnt,
-            "overall_total": float(overall_total),
-            "average": round(float(average_val), 2),
-            "percentage": f"{round(float(average_val), 1)}%",
+            "session": sess_label,
+            "term": term_label,
+            "times_present": 0,
+            "times_opened": 0,
+            "overall_total": overall_total,
+            "average": avg_score,
+            "percentage": pct_str,
         },
-        "scores": subject_rows,
+        "scores": score_items,
         "domains": {
             "punctuality": dom.punctuality if dom else 4,
             "attendance": dom.attendance_rating if dom else 4,
@@ -3040,146 +2316,520 @@ def get_report_card(
             "responsibility": dom.responsibility if dom else 4,
             "diligence": dom.diligence if dom else 4,
             "attentiveness": dom.attentiveness if dom else 4,
-            "legibility": dom.legibility if dom else 4,
-            "accuracy": dom.accuracy if dom else 4,
             "sports_and_games": dom.sports_and_games if dom else 4,
             "teacher_remark": dom.teacher_remark if dom else "",
             "vp_remark": dom.vp_remark if dom else "",
             "principal_remark": dom.principal_remark if dom else "",
         },
         "bill": {
-            "tuition_fee": float(fee_struct.tuition_fee) if fee_struct else 0.0,
-            "exam_fee": float(fee_struct.exam_fee) if fee_struct else 0.0,
-            "sport_wear_fee": float(fee_struct.sport_wear_fee) if fee_struct else 0.0,
-            "lesson_fee": float(fee_struct.lesson_fee) if fee_struct else 0.0,
-            "pta_and_other_fee": float(fee_struct.pta_and_other_fee) if fee_struct else 0.0,
-            "balance_brought_forward": float(fee_acct.balance_brought_forward) if fee_acct else 0.0,
-            "amount_paid": float(fee_acct.amount_paid) if fee_acct else 0.0,
-            "balance_due": float(fee_acct.balance_due) if fee_acct else 0.0,
-            "total_bill": float(fee_acct.total_payable) if fee_acct else (float(fee_struct.total_amount) if fee_struct else 0.0),
+            "tuition_fee": float(acct.current_term_bill) if acct else 0.0,
+            "exam_fee": 0.0,
+            "sport_wear_fee": 0.0,
+            "lesson_fee": 0.0,
+            "pta_and_other_fee": 0.0,
+            "balance_brought_forward": float(acct.balance_brought_forward) if acct else 0.0,
+            "amount_paid": float(acct.amount_paid) if acct else 0.0,
+            "balance_due": float(acct.balance_due) if acct else 0.0,
         },
     }
 
 
-# --- Notices & Audit Trail ---
-@app.get("/api/notices")
-def list_notices(
-    current_user: User = Depends(get_current_user),
+# ---------------------------------------------------------------------------
+# Bursar, Discipline, Notices & Audit Endpoints
+# ---------------------------------------------------------------------------
+
+@app.get("/api/bursar/overview")
+def bursar_overview(
     db: Session = Depends(get_db),
+    session: dict = Depends(require_roles("bursar", "admin", "vp", "super_admin")),
 ):
-    sid = target_school_id(current_user, db)
-    rows = db.query(SchoolNotice).filter(SchoolNotice.school_id == sid).order_by(SchoolNotice.id.desc()).all()
+    school_id = resolve_school_id(session)
+    accts = db.query(StudentFeeAccount).filter(StudentFeeAccount.school_id == school_id).order_by(StudentFeeAccount.id.desc()).all()
+    stu_map = {s.id: s for s in db.query(Student).filter(Student.school_id == school_id).all()}
+
+    total_collected = sum((float(a.amount_paid or 0) for a in accts), 0.0)
+    total_due = sum((float(a.balance_due or 0) for a in accts), 0.0)
+
+    account_rows = []
+    for a in accts:
+        st = stu_map.get(a.student_id)
+        account_rows.append(
+            {
+                "id": a.id,
+                "student_id": a.student_id,
+                "student_name": st.full_name if st else f"Student #{a.student_id}",
+                "admission_number": st.admission_number if st else "",
+                "total_payable": float(a.total_payable or 0),
+                "amount_paid": float(a.amount_paid or 0),
+                "balance_due": float(a.balance_due or 0),
+            }
+        )
+
+    return {
+        "summary": {
+            "total_collected": total_collected,
+            "total_due": total_due,
+        },
+        "accounts": account_rows,
+    }
+
+
+@app.post("/api/bursar/accounts", status_code=201)
+def save_bursar_account(
+    payload: FeeAccountCreateRequest,
+    db: Session = Depends(get_db),
+    session: dict = Depends(require_roles("bursar", "admin", "super_admin")),
+):
+    school_id = resolve_school_id(session)
+    school = db.query(School).filter(School.id == school_id).first()
+    sess_label = school.current_session if school else "2026/2027"
+    term_label = school.current_term if school else "First Term"
+
+    acct = (
+        db.query(StudentFeeAccount)
+        .filter(
+            StudentFeeAccount.school_id == school_id,
+            StudentFeeAccount.student_id == payload.student_id,
+            StudentFeeAccount.session_label == sess_label,
+            StudentFeeAccount.term_label == term_label,
+        )
+        .first()
+    )
+    if not acct:
+        acct = StudentFeeAccount(
+            school_id=school_id,
+            student_id=payload.student_id,
+            session_label=sess_label,
+            term_label=term_label,
+            amount_paid=Decimal("0.00"),
+        )
+        db.add(acct)
+
+    acct.current_term_bill = Decimal(str(payload.current_term_bill))
+    acct.balance_brought_forward = Decimal(str(payload.balance_brought_forward))
+    acct.discount_amount = Decimal(str(payload.discount_amount))
+    acct.discount_reason = payload.discount_reason
+    payable = acct.current_term_bill + acct.balance_brought_forward - acct.discount_amount
+    acct.total_payable = payable if payable > 0 else Decimal("0.00")
+    due = acct.total_payable - (acct.amount_paid or Decimal("0.00"))
+    acct.balance_due = due if due > 0 else Decimal("0.00")
+
+    db.commit()
+    db.refresh(acct)
+    return {"id": acct.id, "total_payable": float(acct.total_payable), "balance_due": float(acct.balance_due)}
+
+
+@app.post("/api/bursar/payments", status_code=201)
+def record_bursar_payment(
+    payload: FeePaymentCreateRequest,
+    db: Session = Depends(get_db),
+    session: dict = Depends(require_roles("bursar", "admin", "super_admin")),
+):
+    school_id = resolve_school_id(session)
+    school = db.query(School).filter(School.id == school_id).first()
+    sess_label = school.current_session if school else "2026/2027"
+    term_label = school.current_term if school else "First Term"
+
+    acct = (
+        db.query(StudentFeeAccount)
+        .filter(
+            StudentFeeAccount.school_id == school_id,
+            StudentFeeAccount.student_id == payload.student_id,
+            StudentFeeAccount.session_label == sess_label,
+            StudentFeeAccount.term_label == term_label,
+        )
+        .first()
+    )
+    if not acct:
+        acct = StudentFeeAccount(
+            school_id=school_id,
+            student_id=payload.student_id,
+            session_label=sess_label,
+            term_label=term_label,
+            current_term_bill=Decimal("0.00"),
+            balance_brought_forward=Decimal("0.00"),
+            discount_amount=Decimal("0.00"),
+            total_payable=Decimal("0.00"),
+            amount_paid=Decimal("0.00"),
+            balance_due=Decimal("0.00"),
+        )
+        db.add(acct)
+        db.flush()
+
+    amt = Decimal(str(payload.amount_paid))
+    acct.amount_paid = (acct.amount_paid or Decimal("0.00")) + amt
+    due = (acct.total_payable or Decimal("0.00")) - acct.amount_paid
+    acct.balance_due = due if due > 0 else Decimal("0.00")
+
+    receipt_no = f"RCP-{secrets.randbelow(900000) + 100000}"
+    payment = FeePayment(
+        school_id=school_id,
+        student_id=payload.student_id,
+        fee_account_id=acct.id,
+        receipt_number=receipt_no,
+        session_label=sess_label,
+        term_label=term_label,
+        amount_paid=amt,
+        payment_method=payload.payment_method,
+        reference_code=payload.reference_code,
+        notes=payload.notes,
+        recorded_by_bursar_id=session.get("user_id"),
+    )
+    db.add(payment)
+    db.commit()
+    return {"receipt_number": receipt_no, "balance_due": float(acct.balance_due)}
+
+
+@app.post("/api/bursar/reminders", status_code=201)
+def send_bursar_reminder(
+    payload: FeeReminderRequest,
+    db: Session = Depends(get_db),
+    session: dict = Depends(require_roles("bursar", "admin", "vp", "super_admin")),
+):
+    school_id = resolve_school_id(session)
+    student = db.query(Student).filter(Student.id == payload.student_id, Student.school_id == school_id).first()
+    if not student:
+        raise HTTPException(status_code=404, detail="Student not found.")
+
+    acct = (
+        db.query(StudentFeeAccount)
+        .filter(StudentFeeAccount.school_id == school_id, StudentFeeAccount.student_id == student.id)
+        .order_by(StudentFeeAccount.id.desc())
+        .first()
+    )
+    balance_val = float(acct.balance_due) if acct else 0.0
+    phone = (student.parent_whatsapp or student.parent_phone or "").strip()
+    msg = f"Fee Reminder for {student.full_name} ({student.admission_number}): Outstanding balance is NGN {balance_val:,.2f}."
+
+    rem = FeeReminder(
+        school_id=school_id,
+        student_id=student.id,
+        channel=payload.channel.upper(),
+        recipient_phone=phone or "N/A",
+        balance_at_reminder=Decimal(str(balance_val)),
+        message_preview=msg,
+        sent_by_user_id=session.get("user_id"),
+    )
+    db.add(rem)
+    db.commit()
+
+    clean_phone = "".join(ch for ch in phone if ch.isdigit())
+    wa_url = f"https://wa.me/{clean_phone}?text={msg.replace(' ', '%20')}" if clean_phone else None
+    sms_url = f"sms:{phone}?body={msg.replace(' ', '%20')}" if phone else None
+    return {"channel": rem.channel, "whatsapp_url": wa_url, "sms_url": sms_url}
+
+
+@app.get("/api/discipline")
+def list_discipline(
+    db: Session = Depends(get_db),
+    session: dict = Depends(require_roles("vp", "admin", "teacher", "super_admin")),
+):
+    school_id = resolve_school_id(session)
+    rows = db.query(StudentDisciplineLog).filter(StudentDisciplineLog.school_id == school_id).order_by(StudentDisciplineLog.id.desc()).all()
     return [
         {
             "id": r.id,
-            "title": r.title,
-            "body": r.body,
-            "audience": r.audience,
-            "event_date": r.event_date,
+            "student_id": r.student_id,
+            "incident_date": r.incident_date,
+            "category": r.category,
+            "severity": r.severity,
+            "description": r.description,
+            "status": r.status,
         }
         for r in rows
     ]
 
 
-@app.post("/api/notices", status_code=status.HTTP_201_CREATED)
+@app.post("/api/discipline", status_code=201)
+def create_discipline(
+    payload: DisciplineCreateRequest,
+    db: Session = Depends(get_db),
+    session: dict = Depends(require_roles("vp", "admin", "teacher", "super_admin")),
+):
+    school_id = resolve_school_id(session)
+    school = db.query(School).filter(School.id == school_id).first()
+    rec = StudentDisciplineLog(
+        school_id=school_id,
+        student_id=payload.student_id,
+        reported_by_user_id=session.get("user_id"),
+        session_label=school.current_session if school else "2026/2027",
+        term_label=school.current_term if school else "First Term",
+        incident_date=datetime.utcnow().strftime("%Y-%m-%d"),
+        category=payload.category,
+        severity=payload.severity,
+        description=payload.description.strip(),
+        action_taken=payload.action_taken,
+        status="OPEN",
+    )
+    db.add(rec)
+    db.commit()
+    db.refresh(rec)
+    return {"id": rec.id, "status": rec.status}
+
+
+@app.get("/api/notices")
+def list_notices(
+    db: Session = Depends(get_db),
+    session: dict = Depends(get_current_session),
+):
+    school_id = resolve_school_id(session)
+    notices = db.query(SchoolNotice).filter(SchoolNotice.school_id == school_id).order_by(SchoolNotice.id.desc()).all()
+    return [
+        {
+            "id": n.id,
+            "title": n.title,
+            "body": n.body,
+            "audience": n.audience,
+            "event_date": n.event_date,
+        }
+        for n in notices
+    ]
+
+
+@app.post("/api/notices")
 def create_notice(
     payload: NoticeCreateRequest,
-    current_user: User = Depends(require_roles(["admin", "vp", "bursar"])),
     db: Session = Depends(get_db),
+    session: dict = Depends(require_roles("admin", "vp", "super_admin")),
 ):
-    sid = target_school_id(current_user, db)
-    school = resolve_school_or_404(db, sid)
-    ensure_active_subscription(school, current_user)
-    n = SchoolNotice(
-        school_id=sid,
-        title=payload.title,
-        body=payload.body,
-        audience=payload.audience,
-        event_date=payload.event_date,
-        created_by_user_id=current_user.id,
+    school_id = resolve_school_id(session)
+    if not school_id:
+        raise HTTPException(status_code=400, detail="Active school context is required")
+    title = (payload.title or "").strip()
+    body = (payload.body or "").strip()
+    if not title or not body:
+        raise HTTPException(status_code=400, detail="Title and body are required")
+    notice = SchoolNotice(
+        school_id=school_id,
+        title=title,
+        body=body,
+        audience=(payload.audience or "ALL").strip().upper(),
+        event_date=(payload.event_date or "").strip() or None,
     )
-    db.add(n)
+    db.add(notice)
     db.commit()
-    db.refresh(n)
-    return {"id": n.id, "title": n.title}
+    db.refresh(notice)
+    return {
+        "id": notice.id,
+        "title": notice.title,
+        "body": notice.body,
+        "audience": notice.audience,
+        "event_date": notice.event_date,
+    }
+
+
+@app.delete("/api/notices/{notice_id}")
+def delete_notice(
+    notice_id: int,
+    db: Session = Depends(get_db),
+    session: dict = Depends(require_roles("admin", "vp", "super_admin")),
+):
+    school_id = resolve_school_id(session)
+    query = db.query(SchoolNotice).filter(SchoolNotice.id == notice_id)
+    if school_id:
+        query = query.filter(SchoolNotice.school_id == school_id)
+    notice = query.first()
+    if not notice:
+        raise HTTPException(status_code=404, detail="Notice not found")
+    db.delete(notice)
+    db.commit()
+    return {"deleted": True, "id": notice_id}
 
 
 @app.get("/api/audit-logs")
 def list_audit_logs(
-    school_id: Optional[int] = None,
-    role: Optional[str] = None,
-    action: Optional[str] = None,
-    search: Optional[str] = None,
-    limit: int = Query(default=100, ge=1, le=500),
-    current_user: User = Depends(require_roles(["super_admin", "admin", "vp"])),
+    limit: int = Query(default=60, ge=1, le=200),
     db: Session = Depends(get_db),
+    session: dict = Depends(require_roles("admin", "vp", "super_admin")),
 ):
-    caller_role = (current_user.role or "").lower()
-    query = db.query(AuditLog)
-
-    if caller_role == "super_admin":
-        # Super Admin sees ALL platform and school logs across the system (or filtered by a specific school)
-        if school_id is not None:
-            query = query.filter(AuditLog.school_id == school_id)
-    else:
-        # School Admin / VP only see their own school's logs and NEVER see super_admin actions
-        sid = target_school_id(current_user, db)
-        query = query.filter(
-            AuditLog.school_id == sid,
-            AuditLog.actor_role != "super_admin",
-        )
-
-    if role and role.strip():
-        requested_role = role.strip().lower()
-        if caller_role != "super_admin" and requested_role == "super_admin":
-            return []
-        query = query.filter(AuditLog.actor_role.ilike(requested_role))
-
-    if action and action.strip():
-        query = query.filter(AuditLog.action.ilike(f"%{action.strip()}%"))
-
-    if search and search.strip():
-        term = f"%{search.strip()}%"
-        query = query.filter(
-            or_(
-                AuditLog.action.ilike(term),
-                AuditLog.details.ilike(term),
-                AuditLog.entity_type.ilike(term),
-            )
-        )
-
-    rows = query.order_by(AuditLog.id.desc()).limit(limit).all()
-    schools_map = {s.id: s.name for s in db.query(School).all()} if caller_role == "super_admin" else {}
-
+    school_id = resolve_school_id(session)
+    logs = (
+        db.query(AuditLog)
+        .filter(AuditLog.school_id == school_id)
+        .order_by(AuditLog.id.desc())
+        .limit(limit)
+        .all()
+    )
     return [
         {
-            "id": r.id,
-            "school_id": r.school_id,
-            "school_name": schools_map.get(r.school_id, "Platform") if caller_role == "super_admin" else None,
-            "actor_role": r.actor_role,
-            "action": r.action,
-            "entity_type": r.entity_type,
-            "entity_id": r.entity_id,
-            "details": r.details,
-            "created_at": r.created_at.isoformat(),
+            "id": a.id,
+            "actor_role": a.actor_role,
+            "action": a.action,
+            "entity_type": a.entity_type,
+            "entity_id": a.entity_id,
+            "details": a.details,
+            "created_at": a.created_at.isoformat() if a.created_at else None,
         }
-        for r in rows
-    ] 
+        for a in logs
+    ]
 
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
-FRONTEND_DIR = ROOT_DIR / "frontend"
+@app.post("/assignments", response_model=schemas.AssignmentOut, status_code=status.HTTP_201_CREATED)
+def create_assignment(
+    payload: schemas.AssignmentCreate,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_session),
+):
+    role = getattr(current_user, "role", "").lower()
+    if role not in {"teacher", "admin", "school_admin", "principal", "super_admin"}:
+        raise HTTPException(status_code=403, detail="Not authorized to create assignments")
 
-if (FRONTEND_DIR / "css").exists():
-    app.mount("/css", StaticFiles(directory=FRONTEND_DIR / "css"), name="css")
+    school_id = getattr(current_user, "school_id", None)
+    if not school_id:
+        raise HTTPException(status_code=400, detail="Missing school context")
 
-if (FRONTEND_DIR / "js").exists():
-    app.mount("/js", StaticFiles(directory=FRONTEND_DIR / "js"), name="js")
+    class_model = models.SchoolClass if hasattr(models, "SchoolClass") else models.Class
+    target_class = (
+        db.query(class_model)
+        .filter(
+            class_model.id == payload.class_id,
+            class_model.school_id == school_id,
+        )
+        .first()
+    )
+    if not target_class:
+        raise HTTPException(status_code=404, detail="Class not found in this school")
+
+    assignment = models.Assignment(
+        school_id=school_id,
+        class_id=payload.class_id,
+        teacher_user_id=current_user.id,
+        subject=payload.subject,
+        title=payload.title.strip(),
+        instructions=payload.instructions.strip(),
+        due_date=payload.due_date,
+        is_published=payload.is_published,
+    )
+    db.add(assignment)
+    db.commit()
+    db.refresh(assignment)
+    return assignment
 
 
-@app.get("/", response_class=HTMLResponse)
-def serve_frontend():
-    index_path = FRONTEND_DIR / "index.html"
-    if index_path.exists():
-        return FileResponse(index_path)
-    return HTMLResponse("<h1>frontend/index.html not found</h1>", status_code=404)
+@app.get("/assignments", response_model=list[schemas.AssignmentOut])
+def list_assignments(
+    class_id: Optional[int] = Query(default=None),
+    student_id: Optional[int] = Query(default=None),
+    db: Session = Depends(get_db),
+    school_id: Optional[int] = Query(default=None),
+    current_user=Depends(get_current_session),
+):
+    school_id = resolve_school_id(current_user, school_id)
+
+    query = db.query(models.Assignment).filter(
+        models.Assignment.school_id == school_id,
+        models.Assignment.is_published == True,
+    )
+
+    if student_id is not None:
+        student = (
+            db.query(models.Student)
+            .filter(
+                models.Student.id == student_id,
+                models.Student.school_id == school_id,
+            )
+            .first()
+        )
+        if not student:
+            raise HTTPException(status_code=404, detail="Student not found in this school")
+        query = query.filter(models.Assignment.class_id == student.class_id)
+    elif class_id is not None:
+        query = query.filter(models.Assignment.class_id == class_id)
+
+    assignments = query.order_by(models.Assignment.created_at.desc()).all()
+
+    completed_ids = set()
+    if student_id is not None and assignments:
+        rows = (
+            db.query(models.AssignmentCompletion.assignment_id)
+            .filter(
+                models.AssignmentCompletion.school_id == school_id,
+                models.AssignmentCompletion.student_id == student_id,
+                models.AssignmentCompletion.assignment_id.in_([a.id for a in assignments]),
+            )
+            .all()
+        )
+        completed_ids = {r[0] for r in rows}
+
+    return [
+        schemas.AssignmentOut(
+            id=a.id,
+            school_id=a.school_id,
+            class_id=a.class_id,
+            teacher_user_id=a.teacher_user_id,
+            subject=a.subject,
+            title=a.title,
+            instructions=a.instructions,
+            due_date=a.due_date,
+            is_published=a.is_published,
+            created_at=a.created_at,
+            completed=(a.id in completed_ids),
+        )
+        for a in assignments
+    ]
+
+
+@app.post("/assignments/{assignment_id}/complete")
+def toggle_assignment_complete(
+    assignment_id: int,
+    payload: schemas.AssignmentCompleteToggle,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_session),
+):
+    school_id = getattr(current_user, "school_id", None)
+    if not school_id:
+        raise HTTPException(status_code=400, detail="Missing school context")
+
+    assignment = (
+        db.query(models.Assignment)
+        .filter(
+            models.Assignment.id == assignment_id,
+            models.Assignment.school_id == school_id,
+        )
+        .first()
+    )
+    if not assignment:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+
+    student = (
+        db.query(models.Student)
+        .filter(
+            models.Student.id == payload.student_id,
+            models.Student.school_id == school_id,
+            models.Student.class_id == assignment.class_id,
+        )
+        .first()
+    )
+    if not student:
+        raise HTTPException(status_code=404, detail="Student not found in this assignment's class")
+
+    existing = (
+        db.query(models.AssignmentCompletion)
+        .filter(
+            models.AssignmentCompletion.school_id == school_id,
+            models.AssignmentCompletion.assignment_id == assignment_id,
+            models.AssignmentCompletion.student_id == payload.student_id,
+        )
+        .first()
+    )
+
+    if payload.completed:
+        if not existing:
+            db.add(
+                models.AssignmentCompletion(
+                    school_id=school_id,
+                    assignment_id=assignment_id,
+                    student_id=payload.student_id,
+                    marked_by_user_id=current_user.id,
+                )
+            )
+            db.commit()
+        return {"assignment_id": assignment_id, "student_id": payload.student_id, "completed": True}
+    else:
+        if existing:
+            db.delete(existing)
+            db.commit()
+        return {"assignment_id": assignment_id, "student_id": payload.student_id, "completed": False}
+
+
+

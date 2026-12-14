@@ -1,7 +1,9 @@
 export const API_BASE = (() => {
-  const protocol = window.location.protocol || "http:";
-  const host = window.location.hostname || "127.0.0.1";
-  return `${protocol}//${host}:8000/api`;
+  const host = window.location.hostname;
+  if (host === "localhost" || host === "127.0.0.1" || !host) {
+    return "http://127.0.0.1:8000/api";
+  }
+  return "https://school-assessment-result-portal.onrender.com/api";
 })();
 
 export function getToken() {
